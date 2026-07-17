@@ -44,6 +44,11 @@ export interface PublishRoomInput {
   expectedVersion: number;
 }
 
+export interface AuthorizedMenuHost {
+  roomId: string;
+  hostId: string;
+}
+
 export interface PublishedRoom {
   inviteToken: string;
   snapshot: MenuSnapshot;
@@ -119,23 +124,35 @@ async function assertHostRoom(
   if (error || data?.id !== roomId) throw new MenuReviewError("not_found");
 }
 
+export async function authorizeMenuHost(
+  roomId: string,
+): Promise<AuthorizedMenuHost> {
+  const { hostId, userSupabase } = await verifiedHost();
+  await assertHostRoom(userSupabase, roomId);
+  return { roomId, hostId };
+}
+
 export async function loadMenuReview(roomId: string): Promise<{
   draft: MenuDraft;
   imageUrls: string[];
+  roomStatus: "reviewing" | "open";
 }> {
   const { hostId, userSupabase } = await verifiedHost();
   await assertHostRoom(userSupabase, roomId);
   const service = createServiceRoleSupabaseClient();
   const roomResult = await service
     .from("rooms")
-    .select("id, version, status")
+    .select("id, menu_version, status")
     .eq("id", roomId)
     .eq("host_user_id", hostId)
     .maybeSingle();
   if (roomResult.error || !roomResult.data) {
     throw new MenuReviewError("not_found");
   }
-  if (roomResult.data.status !== "reviewing") {
+  if (
+    roomResult.data.status !== "reviewing" &&
+    roomResult.data.status !== "open"
+  ) {
     throw new MenuReviewError("not_reviewing");
   }
 
@@ -188,7 +205,7 @@ export async function loadMenuReview(roomId: string): Promise<{
   const options = optionsResult.data ?? [];
   const groups = groupsResult.data ?? [];
   const items = itemsResult.data ?? [];
-  const categories = (categoriesResult.data ?? []).map((category) => ({
+  let categories: MenuDraftCategory[] = (categoriesResult.data ?? []).map((category) => ({
     id: category.id,
     name: category.name,
     items: items
@@ -219,6 +236,38 @@ export async function loadMenuReview(roomId: string): Promise<{
       })),
   }));
 
+  let warnings = warningsFromRows((jobsResult.data ?? []) as WarningRow[]);
+  if (roomResult.data.status === "open") {
+    const { data: snapshotData, error: snapshotError } = await service.rpc(
+      "get_published_menu_snapshot",
+      { p_room_id: roomId },
+    );
+    if (snapshotError || !snapshotData) throw new MenuReviewError("not_found");
+    const snapshot = snapshotData as unknown as MenuSnapshot;
+    categories = snapshot.categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      items: category.items.map((item) => ({
+        id: item.id,
+        name: item.name,
+        description: item.description,
+        basePriceTwd: item.basePriceTwd,
+        optionGroups: item.optionGroups.map((group) => ({
+          id: group.id,
+          name: group.name,
+          minSelect: group.minSelect,
+          maxSelect: group.maxSelect,
+          options: group.options.map((option) => ({
+            id: option.id,
+            name: option.name,
+            priceDeltaTwd: option.priceDeltaTwd,
+          })),
+        })),
+      })),
+    }));
+    warnings = [];
+  }
+
   const imageUrls = await Promise.all(
     (imagesResult.data ?? []).map(async (image) => {
       const { data, error } = await service.storage
@@ -233,23 +282,26 @@ export async function loadMenuReview(roomId: string): Promise<{
 
   return {
     draft: {
-      version: roomResult.data.version,
+      version: roomResult.data.menu_version,
       categories,
-      warnings: warningsFromRows((jobsResult.data ?? []) as WarningRow[]),
+      warnings,
     },
     imageUrls,
+    roomStatus: roomResult.data.status,
   };
 }
 
 export async function saveMenuDraft(
   input: SaveMenuDraftInput,
+  authorization: AuthorizedMenuHost,
 ): Promise<MenuDraft> {
-  const { hostId, userSupabase } = await verifiedHost();
-  await assertHostRoom(userSupabase, input.roomId);
+  if (authorization.roomId !== input.roomId) {
+    throw new MenuReviewError("not_found");
+  }
   const service = createServiceRoleSupabaseClient();
   const { data, error } = await service.rpc("save_menu_draft", {
     p_room_id: input.roomId,
-    p_host_user_id: hostId,
+    p_host_user_id: authorization.hostId,
     p_expected_version: input.expectedVersion,
     p_categories: input.categories as unknown as Json,
     p_resolved_warnings: input.resolvedWarnings as unknown as Json,
@@ -273,13 +325,15 @@ export async function saveMenuDraft(
 
 export async function publishRoom(
   input: PublishRoomInput,
+  authorization: AuthorizedMenuHost,
 ): Promise<PublishedRoom> {
-  const { hostId, userSupabase } = await verifiedHost();
-  await assertHostRoom(userSupabase, input.roomId);
+  if (authorization.roomId !== input.roomId) {
+    throw new MenuReviewError("not_found");
+  }
   const service = createServiceRoleSupabaseClient();
   const { data, error } = await service.rpc("publish_menu_snapshot", {
     p_room_id: input.roomId,
-    p_host_user_id: hostId,
+    p_host_user_id: authorization.hostId,
     p_expected_version: input.expectedVersion,
   });
   if (error || !data) {
@@ -296,4 +350,23 @@ export async function publishRoom(
     throw new MenuReviewError(code, undefined, { cause: error ?? undefined });
   }
   return data as unknown as PublishedRoom;
+}
+
+export async function rotateRoomInvite(
+  authorization: AuthorizedMenuHost,
+): Promise<{ inviteToken: string }> {
+  const service = createServiceRoleSupabaseClient();
+  const { data, error } = await service.rpc("rotate_room_invite_for_host", {
+    p_room_id: authorization.roomId,
+    p_host_user_id: authorization.hostId,
+  });
+  if (error || !data) {
+    const code = error?.message.includes("only open")
+      ? "not_reviewing"
+      : error?.message.includes("not owned")
+        ? "not_found"
+        : "publish_failed";
+    throw new MenuReviewError(code, undefined, { cause: error ?? undefined });
+  }
+  return { inviteToken: data };
 }

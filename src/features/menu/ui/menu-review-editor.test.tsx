@@ -2,6 +2,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuDraft } from "../domain/menu-draft";
+
+const { qrToString } = vi.hoisted(() => ({ qrToString: vi.fn() }));
+vi.mock("qrcode", () => ({ default: { toString: qrToString } }));
+
 import { MenuReviewEditor } from "./menu-review-editor";
 
 const ROOM_ID = "10000000-0000-4000-8000-000000000001";
@@ -55,6 +59,7 @@ function initialDraft(withWarning = false): MenuDraft {
 function renderEditor(
   draft = initialDraft(),
   onPublished = vi.fn(),
+  initiallyPublished = false,
 ) {
   return render(
     <MenuReviewEditor
@@ -62,6 +67,7 @@ function renderEditor(
       initialDraft={draft}
       imageUrls={["https://images.test/menu-1"]}
       onPublished={onPublished}
+      initiallyPublished={initiallyPublished}
     />,
   );
 }
@@ -71,12 +77,14 @@ describe("MenuReviewEditor", () => {
     vi.clearAllMocks();
     vi.stubGlobal("crypto", { randomUUID: vi.fn() });
     vi.stubGlobal("fetch", vi.fn());
+    qrToString.mockResolvedValue("<svg>qr</svg>");
     window.sessionStorage.clear();
   });
 
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("uses image/menu tabs and keeps validation count and save state accessible", async () => {
@@ -87,11 +95,22 @@ describe("MenuReviewEditor", () => {
       "aria-selected",
       "true",
     );
+    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveAttribute(
+      "aria-controls",
+      "menu-editor-panel",
+    );
     expect(screen.getByRole("status")).toHaveTextContent("1 個待處理問題");
     expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
 
     await user.click(screen.getByRole("tab", { name: "原始圖片" }));
     expect(screen.getByRole("img", { name: "菜單原始圖片 1" })).toBeVisible();
+
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "菜單編輯" })).toHaveAttribute(
+      "aria-labelledby",
+      "menu-editor-tab",
+    );
   });
 
   it("adds, deletes, and reorders categories with labelled controls", async () => {
@@ -179,6 +198,13 @@ describe("MenuReviewEditor", () => {
     expect(window.sessionStorage.getItem(`room:${ROOM_ID}:invite-token`)).toBe(
       "0123456789abcdef0123456789abcdef",
     );
+    expect(onPublished).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("已發布");
+    expect(
+      (screen.getByLabelText("邀請連結") as HTMLInputElement).value,
+    ).toContain("/join?token=");
+    expect(screen.getByRole("img", { name: "房間邀請 QR Code" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "前往房間" }));
     expect(onPublished).toHaveBeenCalledWith(`/rooms/${ROOM_ID}`);
   });
 
@@ -200,5 +226,119 @@ describe("MenuReviewEditor", () => {
       "儲存失敗，編輯內容仍保留",
     );
     expect(name).toHaveValue("紅燒牛肉麵");
+  });
+
+  it("keeps an empty price empty, marks it invalid, and never saves it as zero", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const price = screen.getByLabelText("品項 1 價格（TWD 整數）");
+
+    await user.clear(price);
+
+    expect(price).toHaveValue(null);
+    expect(price).toHaveAttribute("aria-invalid", "true");
+    expect(price).toHaveAttribute("aria-describedby");
+    expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "儲存草稿" }));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("edits and saves the item description", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify({ draft: { ...initialDraft(), version: 8 } }), {
+        status: 200,
+      }),
+    );
+    renderEditor();
+
+    await user.type(screen.getByLabelText("品項 1 說明"), "每日限量");
+    await user.click(screen.getByRole("button", { name: "儲存草稿" }));
+
+    const request = vi.mocked(fetch).mock.calls[0][1];
+    const body = JSON.parse(String(request?.body));
+    expect(body.categories[0].items[0].description).toBe("每日限量");
+  });
+
+  it("keeps the published link recoverable when storage and QR rendering fail", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    qrToString
+      .mockRejectedValueOnce(new Error("qr unavailable"))
+      .mockResolvedValueOnce("<svg>retried</svg>");
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ draft: { ...initialDraft(), version: 8 } })),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            inviteToken: "0123456789abcdef0123456789abcdef",
+            snapshot: {
+              schemaVersion: 1,
+              roomId: ROOM_ID,
+              version: 8,
+              status: "open",
+              categories: [],
+            },
+          }),
+        ),
+      );
+    renderEditor();
+
+    await user.click(screen.getByRole("button", { name: "發布菜單" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("已發布");
+    expect(
+      (screen.getByLabelText("邀請連結") as HTMLInputElement).value,
+    ).toContain("0123456789abcdef");
+    expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "已發布，但 QR Code 產生失敗",
+    );
+    await user.click(screen.getByRole("button", { name: "重試 QR Code" }));
+    expect(
+      await screen.findByRole("img", { name: "房間邀請 QR Code" }),
+    ).toBeVisible();
+  });
+
+  it("rotates a missing invite token for an already-published host room", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({ inviteToken: "fedcba9876543210fedcba9876543210" }),
+      ),
+    );
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    expect(screen.getByRole("status")).toHaveTextContent("已發布");
+    await user.click(
+      screen.getByRole("button", { name: "重新產生邀請連結" }),
+    );
+
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/rooms/${ROOM_ID}/rotate`,
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(
+      (await screen.findByLabelText("邀請連結") as HTMLInputElement).value,
+    ).toContain("fedcba9876543210");
+  });
+
+  it("connects blank core-field errors to accessible descriptions", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    const name = screen.getByLabelText("品項 1 名稱");
+
+    await user.clear(name);
+
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    const descriptionId = name.getAttribute("aria-describedby");
+    expect(descriptionId).toBeTruthy();
+    expect(document.getElementById(descriptionId!)).toHaveTextContent(
+      "品項名稱不可空白",
+    );
   });
 });

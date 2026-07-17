@@ -1,6 +1,6 @@
 begin;
 
-select plan(18);
+select plan(28);
 
 select has_function(
   'public',
@@ -13,6 +13,29 @@ select has_function(
   'publish_menu_snapshot',
   array['uuid', 'uuid', 'bigint'],
   'versioned publish and snapshot RPC exists'
+);
+select has_table(
+  'public',
+  'published_menu_snapshots',
+  'published snapshots have a durable canonical artifact'
+);
+select has_column(
+  'public',
+  'rooms',
+  'menu_version',
+  'menu optimistic version is independent from invite version'
+);
+select has_function(
+  'public',
+  'get_published_menu_snapshot',
+  array['uuid'],
+  'service-only participant snapshot getter is reserved'
+);
+select has_function(
+  'public',
+  'rotate_room_invite_for_host',
+  array['uuid', 'uuid'],
+  'same-origin host route has a trusted invite rotation RPC'
 );
 select ok(
   has_function_privilege(
@@ -36,6 +59,31 @@ select ok(
     'execute'
   ),
   'only the trusted server boundary can save or publish'
+);
+select ok(
+  has_function_privilege(
+    'service_role', 'public.get_published_menu_snapshot(uuid)', 'execute'
+  )
+  and not has_function_privilege(
+    'authenticated', 'public.get_published_menu_snapshot(uuid)', 'execute'
+  )
+  and has_function_privilege(
+    'service_role',
+    'public.rotate_room_invite_for_host(uuid,uuid)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'public.rotate_room_invite_for_host(uuid,uuid)',
+    'execute'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.published_menu_snapshots', 'select'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.published_menu_snapshots', 'insert'
+  ),
+  'snapshot read/write and invite rotation stay behind the trusted server boundary'
 );
 select ok(
   not has_function_privilege(
@@ -146,7 +194,7 @@ select is(
 );
 select ok(
   (
-    select version = 2
+    select version = 1 and menu_version = 2
     from public.rooms
     where id = '83000000-0000-4000-8000-000000000003'
   )
@@ -157,7 +205,7 @@ select ok(
     from public.menu_items
     where room_id = '83000000-0000-4000-8000-000000000003'
   ),
-  'save increments the room version and preserves stable client UUIDs and zero prices'
+  'save increments only menu_version and preserves stable client UUIDs and zero prices'
 );
 select is(
   (
@@ -173,6 +221,21 @@ select is(
   'stale saves return the current locked draft instead of overwriting it'
 );
 
+create function pg_temp.reject_second_category()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.name = 'B' then
+    raise exception using errcode = '23514', message = 'forced second-row failure';
+  end if;
+  return new;
+end;
+$$;
+create trigger d7_force_second_category_failure
+before insert or update on public.categories
+for each row execute function pg_temp.reject_second_category();
+
 create function pg_temp.failed_replace_rolls_back()
 returns boolean
 language plpgsql
@@ -185,15 +248,15 @@ begin
       2,
       '[
         {"id":"8b000000-0000-4000-8000-00000000000b","name":"A","items":[]},
-        {"id":"8b000000-0000-4000-8000-00000000000b","name":"B","items":[]}
+        {"id":"8c000000-0000-4000-8000-00000000000c","name":"B","items":[]}
       ]'::jsonb,
       '[]'::jsonb
     );
-  exception when unique_violation then
+  exception when check_violation then
     null;
   end;
   return (
-    select version = 2
+    select version = 1 and menu_version = 2
     from public.rooms
     where id = '83000000-0000-4000-8000-000000000003'
   ) and exists (
@@ -207,6 +270,51 @@ select ok(
   pg_temp.failed_replace_rolls_back(),
   'a mid-replace failure rolls back every nested row and the room version'
 );
+drop trigger d7_force_second_category_failure on public.categories;
+
+insert into public.menu_items (
+  id, room_id, category_id, name, base_price_twd, position
+)
+values (
+  '8f000000-0000-4000-8000-00000000000f',
+  '83000000-0000-4000-8000-000000000003',
+  '87000000-0000-4000-8000-000000000007',
+  '稍後移除',
+  5,
+  1
+);
+insert into public.option_groups (
+  id, room_id, menu_item_id, name, min_select, max_select, position
+)
+values (
+  '90000000-0000-4000-8000-000000000010',
+  '83000000-0000-4000-8000-000000000003',
+  '8f000000-0000-4000-8000-00000000000f',
+  '移除群組',
+  1,
+  1,
+  0
+);
+insert into public.menu_options (
+  id, room_id, option_group_id, name, price_delta_twd, position
+)
+values (
+  '91000000-0000-4000-8000-000000000011',
+  '83000000-0000-4000-8000-000000000003',
+  '90000000-0000-4000-8000-000000000010',
+  '移除選項',
+  0,
+  0
+);
+create temp table retained_item_marker as
+select id, created_at
+from public.menu_items
+where id = '88000000-0000-4000-8000-000000000008';
+create table public.d7_retained_item_reference (
+  item_id uuid references public.menu_items(id)
+);
+insert into public.d7_retained_item_reference
+values ('88000000-0000-4000-8000-000000000008');
 
 select throws_ok(
   $$
@@ -221,8 +329,9 @@ select throws_ok(
   'publish revalidates unresolved actual database warnings under lock'
 );
 
-create temp table resolved_save as
-select public.save_menu_draft(
+select lives_ok(
+  $stable_save$
+  select public.save_menu_draft(
   '83000000-0000-4000-8000-000000000003',
   '81000000-0000-4000-8000-000000000001',
   2,
@@ -255,8 +364,39 @@ select public.save_menu_draft(
       ]
     }
   ]'::jsonb,
-  '[{"jobId":"86000000-0000-4000-8000-000000000006","index":0}]'::jsonb
-) as result;
+    '[{"jobId":"86000000-0000-4000-8000-000000000006","index":0}]'::jsonb
+  )
+  $stable_save$,
+  'saving and reordering retains rows referenced by another table'
+);
+select ok(
+  (
+    select menu_item.created_at = marker.created_at
+    from public.menu_items as menu_item
+    join retained_item_marker as marker using (id)
+  )
+  and exists (
+    select 1 from public.d7_retained_item_reference
+    where item_id = '88000000-0000-4000-8000-000000000008'
+  ),
+  'stable row ids retain their original created marker during save'
+);
+select ok(
+  not exists (
+    select 1 from public.menu_items
+    where id = '8f000000-0000-4000-8000-00000000000f'
+  )
+  and not exists (
+    select 1 from public.option_groups
+    where id = '90000000-0000-4000-8000-000000000010'
+  )
+  and not exists (
+    select 1 from public.menu_options
+    where id = '91000000-0000-4000-8000-000000000011'
+  ),
+  'rows omitted from the complete payload are deleted bottom-up with descendants'
+);
+drop table public.d7_retained_item_reference;
 select ok(
   (
     select resolved_warning_indexes = array[0]
@@ -327,6 +467,47 @@ select is(
     ]
   }'::jsonb,
   'snapshot v1 comes from canonical published rows with stable order, ids, and prices'
+);
+select ok(
+  (
+    select published_snapshot.snapshot = publication.result->'snapshot'
+    from public.published_menu_snapshots as published_snapshot
+    cross join publication
+    where published_snapshot.room_id = '83000000-0000-4000-8000-000000000003'
+      and published_snapshot.menu_version = 3
+  )
+  and public.get_published_menu_snapshot(
+    '83000000-0000-4000-8000-000000000003'
+  ) = (select result->'snapshot' from publication),
+  'publication persists exactly one canonical snapshot readable through the service getter'
+);
+
+select set_config(
+  'test.rotated_token',
+  public.rotate_room_invite_for_host(
+    '83000000-0000-4000-8000-000000000003',
+    '81000000-0000-4000-8000-000000000001'
+  ),
+  true
+);
+update public.menu_items
+set name = '發布後被更動的 live row'
+where id = '88000000-0000-4000-8000-000000000008';
+select ok(
+  public.get_published_menu_snapshot(
+    '83000000-0000-4000-8000-000000000003'
+  ) = (select result->'snapshot' from publication)
+  and (
+    select menu_version = 3
+      and version = 2
+      and invite_token_hash = extensions.digest(
+        current_setting('test.rotated_token'),
+        'sha256'
+      )
+    from public.rooms
+    where id = '83000000-0000-4000-8000-000000000003'
+  ),
+  'live-row mutation and invite rotation cannot alter the published snapshot or menu version'
 );
 select throws_ok(
   $$

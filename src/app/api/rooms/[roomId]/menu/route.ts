@@ -1,10 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  authorizeMenuHost,
   loadMenuReview,
   MenuReviewError,
   saveMenuDraft,
 } from "@/features/menu/server/review";
+import {
+  assertMutationMetadata,
+  MENU_MUTATION_MAX_BYTES,
+  MutationGuardError,
+  mutationGuardResponse,
+  readLimitedJson,
+} from "@/lib/http/mutation-guard";
 
 const optionSchema = z
   .object({
@@ -61,6 +69,33 @@ const saveSchema = z
 
 interface RouteContext {
   params: Promise<{ roomId: string }>;
+}
+
+function menuNodeCount(value: unknown): number {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return 0;
+  }
+  const categories = (value as { categories?: unknown }).categories;
+  if (!Array.isArray(categories)) return 0;
+  let count = categories.length;
+  for (const category of categories) {
+    if (category === null || typeof category !== "object") continue;
+    const items = (category as { items?: unknown }).items;
+    if (!Array.isArray(items)) continue;
+    count += items.length;
+    for (const item of items) {
+      if (item === null || typeof item !== "object") continue;
+      const groups = (item as { optionGroups?: unknown }).optionGroups;
+      if (!Array.isArray(groups)) continue;
+      count += groups.length;
+      for (const group of groups) {
+        if (group === null || typeof group !== "object") continue;
+        const options = (group as { options?: unknown }).options;
+        if (Array.isArray(options)) count += options.length;
+      }
+    }
+  }
+  return count;
 }
 
 function errorResponse(error: unknown) {
@@ -125,7 +160,35 @@ export async function PUT(request: Request, context: RouteContext) {
       { status: 404 },
     );
   }
-  const parsed = saveSchema.safeParse(await request.json().catch(() => null));
+
+  try {
+    assertMutationMetadata(request, MENU_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+
+  let authorization;
+  try {
+    authorization = await authorizeMenuHost(roomId);
+  } catch (error) {
+    return errorResponse(error);
+  }
+
+  let body: unknown;
+  try {
+    body = await readLimitedJson(request, MENU_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+  if (menuNodeCount(body) > 5_000) {
+    return NextResponse.json(
+      { error: { code: "menu_too_large" } },
+      { status: 413 },
+    );
+  }
+  const parsed = saveSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: { code: "invalid_menu_draft" } },
@@ -134,7 +197,10 @@ export async function PUT(request: Request, context: RouteContext) {
   }
 
   try {
-    const draft = await saveMenuDraft({ roomId, ...parsed.data });
+    const draft = await saveMenuDraft(
+      { roomId, ...parsed.data },
+      authorization,
+    );
     return NextResponse.json({ draft });
   } catch (error) {
     return errorResponse(error);

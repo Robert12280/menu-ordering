@@ -28,6 +28,7 @@ export default async function ReviewPage({ params }: ReviewPageProps) {
         roomId={roomId}
         initialDraft={review.draft}
         imageUrls={review.imageUrls}
+        initiallyPublished={review.roomStatus === "open"}
       />
     </main>
   );

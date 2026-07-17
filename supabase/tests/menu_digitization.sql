@@ -398,20 +398,17 @@ select throws_ok(
     current_setting('test.host_room_id')
   ),
   '42501',
-  'room not found or not owned by caller',
-  'another user cannot rotate a host invite'
+  'permission denied for function rotate_room_invite',
+  'browser users cannot call the legacy invite rotation RPC'
 );
 reset role;
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  '10000000-0000-0000-0000-000000000001',
-  true
-);
 select set_config(
   'test.rotated_invite_token',
-  public.rotate_room_invite(current_setting('test.host_room_id')::uuid),
+  public.rotate_room_invite_for_host(
+    current_setting('test.host_room_id')::uuid,
+    '10000000-0000-0000-0000-000000000001'::uuid
+  ),
   true
 );
 select ok(
@@ -428,7 +425,6 @@ select ok(
   ),
   'the host rotates the hash and increments room version'
 );
-reset role;
 
 select * from finish();
 rollback;

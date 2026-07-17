@@ -90,6 +90,18 @@ describe("validateMenuDraft", () => {
     },
   );
 
+  it("rejects an empty price without treating it as an explicit zero", () => {
+    const candidate = draft();
+    candidate.categories[0].items[0].basePriceTwd = null;
+
+    expect(validateMenuDraft(candidate)).toContainEqual(
+      expect.objectContaining({
+        code: "missing_price",
+        path: "categories[0].items[0].basePriceTwd",
+      }),
+    );
+  });
+
   it("rejects a non-integer or negative option price delta", () => {
     const candidate = draft();
     candidate.categories[0].items[0].optionGroups[0].options[0].priceDeltaTwd =

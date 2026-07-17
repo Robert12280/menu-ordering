@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { loadMenuReview, MenuReviewError, notFound } = vi.hoisted(() => ({
   loadMenuReview: vi.fn(),
@@ -25,11 +25,13 @@ const ROOM_ID = "10000000-0000-4000-8000-000000000001";
 
 describe("ReviewPage", () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(cleanup);
 
   it("renders the host's review editor", async () => {
     loadMenuReview.mockResolvedValue({
       draft: { version: 2, categories: [], warnings: [] },
       imageUrls: [],
+      roomStatus: "reviewing",
     });
 
     render(
@@ -38,6 +40,21 @@ describe("ReviewPage", () => {
 
     expect(screen.getByRole("heading", { name: "檢查並發布菜單" })).toBeVisible();
     expect(screen.getByRole("button", { name: "新增分類" })).toBeVisible();
+  });
+
+  it("lets an open-room host recover a missing invite token", async () => {
+    loadMenuReview.mockResolvedValue({
+      draft: { version: 4, categories: [], warnings: [] },
+      imageUrls: [],
+      roomStatus: "open",
+    });
+
+    render(await ReviewPage({ params: Promise.resolve({ roomId: ROOM_ID }) }));
+
+    expect(
+      screen.getByRole("button", { name: "重新產生邀請連結" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
   });
 
   it.each(["unauthorized", "not_found"])(

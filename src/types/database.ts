@@ -379,6 +379,35 @@ export type Database = {
           },
         ]
       }
+      published_menu_snapshots: {
+        Row: {
+          menu_version: number
+          published_at: string
+          room_id: string
+          snapshot: Json
+        }
+        Insert: {
+          menu_version: number
+          published_at?: string
+          room_id: string
+          snapshot: Json
+        }
+        Update: {
+          menu_version?: number
+          published_at?: string
+          room_id?: string
+          snapshot?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "published_menu_snapshots_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       rooms: {
         Row: {
           code: string
@@ -390,6 +419,7 @@ export type Database = {
           invite_token_hash: string | null
           last_activity_at: string
           locked_at: string | null
+          menu_version: number
           status: Database["public"]["Enums"]["room_status"]
           updated_at: string
           version: number
@@ -404,6 +434,7 @@ export type Database = {
           invite_token_hash?: string | null
           last_activity_at?: string
           locked_at?: string | null
+          menu_version?: number
           status?: Database["public"]["Enums"]["room_status"]
           updated_at?: string
           version?: number
@@ -418,6 +449,7 @@ export type Database = {
           invite_token_hash?: string | null
           last_activity_at?: string
           locked_at?: string | null
+          menu_version?: number
           status?: Database["public"]["Enums"]["room_status"]
           updated_at?: string
           version?: number
@@ -499,6 +531,10 @@ export type Database = {
           status: string
         }[]
       }
+      get_published_menu_snapshot: {
+        Args: { p_room_id: string }
+        Returns: Json
+      }
       menu_draft_document: { Args: { p_room_id: string }; Returns: Json }
       menu_snapshot_document: { Args: { p_room_id: string }; Returns: Json }
       prepare_menu_image_upload: {
@@ -530,6 +566,10 @@ export type Database = {
         Returns: undefined
       }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }
+      rotate_room_invite_for_host: {
+        Args: { p_host_user_id: string; p_room_id: string }
+        Returns: string
+      }
       save_menu_draft: {
         Args: {
           p_categories: Json

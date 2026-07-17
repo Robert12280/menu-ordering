@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { publishRoom, MenuReviewError } = vi.hoisted(() => ({
+const { authorizeMenuHost, publishRoom, MenuReviewError } = vi.hoisted(() => ({
+  authorizeMenuHost: vi.fn(),
   publishRoom: vi.fn(),
   MenuReviewError: class MenuReviewError extends Error {
     constructor(public readonly code: string) {
@@ -10,6 +11,7 @@ const { publishRoom, MenuReviewError } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/features/menu/server/review", () => ({
+  authorizeMenuHost,
   publishRoom,
   MenuReviewError,
 }));
@@ -17,21 +19,29 @@ vi.mock("@/features/menu/server/review", () => ({
 import { POST } from "./route";
 
 const ROOM_ID = "10000000-0000-4000-8000-000000000001";
+const authorization = { roomId: ROOM_ID, hostId: "host-id" };
 
 function context(roomId = ROOM_ID) {
   return { params: Promise.resolve({ roomId }) };
 }
 
-function request(body: unknown) {
+function request(body: unknown, headers: Record<string, string> = {}) {
   return new Request(`http://localhost/api/rooms/${ROOM_ID}/publish`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      origin: "http://localhost",
+      ...headers,
+    },
     body: JSON.stringify(body),
   });
 }
 
 describe("POST /api/rooms/:roomId/publish", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authorizeMenuHost.mockResolvedValue(authorization);
+  });
 
   it("returns the one-time token and canonical snapshot", async () => {
     const result = {
@@ -49,10 +59,10 @@ describe("POST /api/rooms/:roomId/publish", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(result);
-    expect(publishRoom).toHaveBeenCalledWith({
-      roomId: ROOM_ID,
-      expectedVersion: 8,
-    });
+    expect(publishRoom).toHaveBeenCalledWith(
+      { roomId: ROOM_ID, expectedVersion: 8 },
+      authorization,
+    );
   });
 
   it("does not accept client-provided token, status, room, or host fields", async () => {
@@ -98,5 +108,18 @@ describe("POST /api/rooms/:roomId/publish", () => {
 
     expect(response.status).toBe(409);
     expect(JSON.stringify(await response.json())).not.toContain("token");
+  });
+
+  it.each([
+    [{ origin: "https://evil.test" }, 403, "cross_origin_request"],
+    [{ "content-type": "text/plain" }, 415, "unsupported_media_type"],
+    [{ "content-length": "4097" }, 413, "payload_too_large"],
+  ])("rejects unsafe publish metadata", async (headers, status, code) => {
+    const response = await POST(request({ expectedVersion: 8 }, headers), context());
+
+    expect(response.status).toBe(status);
+    await expect(response.json()).resolves.toEqual({ error: { code } });
+    expect(authorizeMenuHost).not.toHaveBeenCalled();
+    expect(publishRoom).not.toHaveBeenCalled();
   });
 });

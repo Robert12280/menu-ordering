@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  authorizeMenuHost,
   loadMenuReview,
   saveMenuDraft,
   MenuReviewError,
 } = vi.hoisted(() => ({
+  authorizeMenuHost: vi.fn(),
   loadMenuReview: vi.fn(),
   saveMenuDraft: vi.fn(),
   MenuReviewError: class MenuReviewError extends Error {
@@ -18,6 +20,7 @@ const {
 }));
 
 vi.mock("@/features/menu/server/review", () => ({
+  authorizeMenuHost,
   loadMenuReview,
   saveMenuDraft,
   MenuReviewError,
@@ -27,15 +30,23 @@ import { GET, PUT } from "./route";
 
 const ROOM_ID = "10000000-0000-4000-8000-000000000001";
 const CATEGORY_ID = "20000000-0000-4000-8000-000000000002";
+const authorization = { roomId: ROOM_ID, hostId: "host-id" };
 
 function context(roomId = ROOM_ID) {
   return { params: Promise.resolve({ roomId }) };
 }
 
-function request(body: unknown) {
+function request(
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
   return new Request(`http://localhost/api/rooms/${ROOM_ID}/menu`, {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      origin: "http://localhost",
+      ...headers,
+    },
     body: JSON.stringify(body),
   });
 }
@@ -43,12 +54,16 @@ function request(body: unknown) {
 const draft = { version: 3, categories: [], warnings: [] };
 
 describe("/api/rooms/:roomId/menu", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authorizeMenuHost.mockResolvedValue(authorization);
+  });
 
   it("loads only the host review payload", async () => {
     loadMenuReview.mockResolvedValue({
       draft,
       imageUrls: ["https://signed.test/menu-image"],
+      roomStatus: "reviewing",
     });
 
     const response = await GET(new Request("http://localhost"), context());
@@ -57,6 +72,7 @@ describe("/api/rooms/:roomId/menu", () => {
     await expect(response.json()).resolves.toEqual({
       draft,
       imageUrls: ["https://signed.test/menu-image"],
+      roomStatus: "reviewing",
     });
     expect(loadMenuReview).toHaveBeenCalledWith(ROOM_ID);
   });
@@ -94,7 +110,10 @@ describe("/api/rooms/:roomId/menu", () => {
     await expect(response.json()).resolves.toEqual({
       draft: { ...draft, version: 4 },
     });
-    expect(saveMenuDraft).toHaveBeenCalledWith({ roomId: ROOM_ID, ...body });
+    expect(saveMenuDraft).toHaveBeenCalledWith(
+      { roomId: ROOM_ID, ...body },
+      authorization,
+    );
   });
 
   it("rejects client-controlled room, host, status, and version aliases", async () => {
@@ -138,5 +157,101 @@ describe("/api/rooms/:roomId/menu", () => {
       error: { code: "stale_version" },
       draft: latestDraft,
     });
+  });
+
+  it.each([
+    [{ origin: "https://evil.test" }, 403, "cross_origin_request"],
+    [{ origin: "" }, 403, "cross_origin_request"],
+    [{ "content-type": "text/plain" }, 415, "unsupported_media_type"],
+  ])(
+    "rejects unsafe mutation metadata before authentication",
+    async (headers, status, code) => {
+      const response = await PUT(
+        request(
+          { expectedVersion: 3, categories: [], resolvedWarnings: [] },
+          headers,
+        ),
+        context(),
+      );
+
+      expect(response.status).toBe(status);
+      await expect(response.json()).resolves.toEqual({ error: { code } });
+      expect(authorizeMenuHost).not.toHaveBeenCalled();
+      expect(saveMenuDraft).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a declared giant body before auth or body parsing", async () => {
+    const giant = request(
+      { expectedVersion: 3, categories: [], resolvedWarnings: [] },
+      { "content-length": String(1_048_577) },
+    );
+    const readBody = vi.spyOn(giant.body!, "getReader");
+
+    const response = await PUT(giant, context());
+
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "payload_too_large" },
+    });
+    expect(authorizeMenuHost).not.toHaveBeenCalled();
+    expect(readBody).not.toHaveBeenCalled();
+  });
+
+  it("authenticates a plausible request before reading its body", async () => {
+    authorizeMenuHost.mockRejectedValue(new MenuReviewError("unauthorized"));
+    const candidate = request({
+      expectedVersion: 3,
+      categories: [],
+      resolvedWarnings: [],
+    });
+    const readBody = vi.spyOn(candidate.body!, "getReader");
+
+    const response = await PUT(candidate, context());
+
+    expect(response.status).toBe(401);
+    expect(readBody).not.toHaveBeenCalled();
+    expect(saveMenuDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects actual UTF-8 bytes over one MiB after host authorization", async () => {
+    const candidate = new Request(
+      `http://localhost/api/rooms/${ROOM_ID}/menu`,
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost",
+        },
+        body: JSON.stringify({ note: "菜".repeat(350_000) }),
+      },
+    );
+
+    const response = await PUT(candidate, context());
+
+    expect(response.status).toBe(413);
+    expect(authorizeMenuHost).toHaveBeenCalledWith(ROOM_ID);
+    expect(saveMenuDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects drafts over the aggregate node cap", async () => {
+    const response = await PUT(
+      request({
+        expectedVersion: 3,
+        categories: Array.from({ length: 5_001 }, (_, index) => ({
+          id: `${String(index).padStart(8, "0")}-0000-4000-8000-000000000001`,
+          name: `分類 ${index}`,
+          items: [],
+        })),
+        resolvedWarnings: [],
+      }),
+      context(),
+    );
+
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "menu_too_large" },
+    });
+    expect(saveMenuDraft).not.toHaveBeenCalled();
   });
 });

@@ -28,7 +28,7 @@ export interface MenuDraftWarning {
 export interface MenuDraftOption {
   id: string;
   name: string;
-  priceDeltaTwd: number;
+  priceDeltaTwd: number | null;
 }
 
 export interface MenuDraftOptionGroup {
@@ -43,7 +43,7 @@ export interface MenuDraftItem {
   id: string;
   name: string;
   description: string | null;
-  basePriceTwd: number;
+  basePriceTwd: number | null;
   optionGroups: MenuDraftOptionGroup[];
 }
 
@@ -59,8 +59,8 @@ export interface MenuDraft {
   warnings: MenuDraftWarning[];
 }
 
-function isTwdAmount(value: number): boolean {
-  return Number.isInteger(value) && value >= 0;
+function isTwdAmount(value: number | null): value is number {
+  return value !== null && Number.isInteger(value) && value >= 0;
 }
 
 function normalizedName(value: string): string {

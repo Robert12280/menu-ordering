@@ -15,10 +15,22 @@ interface MenuReviewEditorProps {
   roomId: string;
   initialDraft: MenuDraft;
   imageUrls: string[];
+  initiallyPublished?: boolean;
   onPublished?: (path: string) => void;
 }
 
-type SaveState = "idle" | "saving" | "saved" | "publishing";
+type SaveState = "idle" | "saving" | "saved" | "publishing" | "rotating";
+
+interface PublishedInvite {
+  inviteToken: string;
+  inviteUrl: string;
+  qrDataUrl?: string;
+  qrFailed?: boolean;
+}
+
+function issueElementId(path: string): string {
+  return `menu-issue-${path.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+}
 
 function moveAt<T>(values: T[], index: number, offset: -1 | 1): T[] {
   const destination = index + offset;
@@ -66,14 +78,29 @@ export function MenuReviewEditor({
   roomId,
   initialDraft,
   imageUrls,
+  initiallyPublished = false,
   onPublished = (path) => window.location.assign(path),
 }: MenuReviewEditorProps) {
   const [draft, setDraft] = useState(initialDraft);
   const [activeTab, setActiveTab] = useState<"menu" | "images">("menu");
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMessage, setErrorMessage] = useState<string>();
-  const [publishedQr, setPublishedQr] = useState<string>();
+  const [isPublished, setIsPublished] = useState(initiallyPublished);
+  const [publishedInvite, setPublishedInvite] = useState<PublishedInvite>();
   const issues = useMemo(() => validateMenuDraft(draft), [draft]);
+  const issuesByPath = useMemo(
+    () => new Map(issues.map((issue) => [issue.path, issue])),
+    [issues],
+  );
+
+  function issueAttributes(path: string) {
+    return issuesByPath.has(path)
+      ? {
+          "aria-invalid": true as const,
+          "aria-describedby": issueElementId(path),
+        }
+      : {};
+  }
 
   function updateCategories(
     updater: (categories: MenuDraftCategory[]) => MenuDraftCategory[],
@@ -156,7 +183,7 @@ export function MenuReviewEditor({
   }
 
   async function publish() {
-    if (issues.length > 0 || saveState === "publishing") return;
+    if (issues.length > 0 || saveState === "publishing" || isPublished) return;
     const saved = await saveDraft();
     if (!saved) return;
 
@@ -171,45 +198,149 @@ export function MenuReviewEditor({
         inviteToken: string;
         snapshot: unknown;
       }>(response);
-      window.sessionStorage.setItem(
-        `room:${roomId}:invite-token`,
-        body.inviteToken,
-      );
-      const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(body.inviteToken)}`;
-      const svg = await QRCode.toString(inviteUrl, { type: "svg" });
-      setPublishedQr(`data:image/svg+xml,${encodeURIComponent(svg)}`);
-      onPublished(`/rooms/${roomId}`);
+      setIsPublished(true);
+      setSaveState("saved");
+      await preparePublishedInvite(body.inviteToken);
     } catch {
       setSaveState("saved");
       setErrorMessage("發布失敗，編輯內容仍保留");
     }
   }
 
-  const busy = saveState === "saving" || saveState === "publishing";
+  async function preparePublishedInvite(inviteToken: string) {
+    const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(inviteToken)}`;
+    setPublishedInvite({ inviteToken, inviteUrl });
+    setErrorMessage(undefined);
+
+    let storageFailed = false;
+    try {
+      window.sessionStorage.setItem(
+        `room:${roomId}:invite-token`,
+        inviteToken,
+      );
+    } catch {
+      storageFailed = true;
+    }
+
+    try {
+      const svg = await QRCode.toString(inviteUrl, { type: "svg" });
+      setPublishedInvite({
+        inviteToken,
+        inviteUrl,
+        qrDataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+      });
+      if (storageFailed) {
+        setErrorMessage("已發布，但無法在此瀏覽器保存邀請憑證");
+      }
+    } catch {
+      setPublishedInvite({ inviteToken, inviteUrl, qrFailed: true });
+      setErrorMessage("已發布，但 QR Code 產生失敗");
+    }
+  }
+
+  async function retryQrCode() {
+    if (!publishedInvite) return;
+    try {
+      const svg = await QRCode.toString(publishedInvite.inviteUrl, {
+        type: "svg",
+      });
+      setPublishedInvite({
+        ...publishedInvite,
+        qrDataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+        qrFailed: false,
+      });
+      setErrorMessage(undefined);
+    } catch {
+      setErrorMessage("已發布，但 QR Code 產生失敗");
+    }
+  }
+
+  async function copyInviteLink() {
+    if (!publishedInvite) return;
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard_unavailable");
+      await navigator.clipboard.writeText(publishedInvite.inviteUrl);
+      setErrorMessage(undefined);
+    } catch {
+      setErrorMessage("複製失敗，請手動選取邀請連結");
+    }
+  }
+
+  async function rotateInvite() {
+    if (saveState === "rotating") return;
+    setSaveState("rotating");
+    setErrorMessage(undefined);
+    try {
+      const response = await fetch(`/api/rooms/${roomId}/rotate`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await responseJson<{ inviteToken: string }>(response);
+      setIsPublished(true);
+      setSaveState("saved");
+      await preparePublishedInvite(body.inviteToken);
+    } catch {
+      setSaveState("saved");
+      setErrorMessage("重新產生邀請連結失敗");
+    }
+  }
+
+  function selectTab(tab: "menu" | "images", focus = false) {
+    setActiveTab(tab);
+    if (focus) {
+      document
+        .getElementById(tab === "menu" ? "menu-editor-tab" : "menu-images-tab")
+        ?.focus();
+    }
+  }
+
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    selectTab(activeTab === "menu" ? "images" : "menu", true);
+  }
+
+  const busy =
+    saveState === "saving" ||
+    saveState === "publishing" ||
+    saveState === "rotating";
 
   return (
     <section className="menu-review-editor">
       <div role="tablist" aria-label="菜單檢視">
         <button
+          id="menu-editor-tab"
           type="button"
           role="tab"
           aria-selected={activeTab === "menu"}
-          onClick={() => setActiveTab("menu")}
+          aria-controls="menu-editor-panel"
+          tabIndex={activeTab === "menu" ? 0 : -1}
+          onClick={() => selectTab("menu")}
+          onKeyDown={handleTabKeyDown}
         >
           菜單編輯
         </button>
         <button
+          id="menu-images-tab"
           type="button"
           role="tab"
           aria-selected={activeTab === "images"}
-          onClick={() => setActiveTab("images")}
+          aria-controls="menu-images-panel"
+          tabIndex={activeTab === "images" ? 0 : -1}
+          onClick={() => selectTab("images")}
+          onKeyDown={handleTabKeyDown}
         >
           原始圖片
         </button>
       </div>
 
       {activeTab === "images" ? (
-        <div role="tabpanel" aria-label="原始圖片">
+        <div
+          id="menu-images-panel"
+          role="tabpanel"
+          aria-labelledby="menu-images-tab"
+        >
           {imageUrls.map((url, index) => (
             // These are short-lived, host-scoped signed image URLs.
             // eslint-disable-next-line @next/next/no-img-element
@@ -217,7 +348,13 @@ export function MenuReviewEditor({
           ))}
         </div>
       ) : (
-        <div role="tabpanel" aria-label="菜單編輯">
+        <div
+          id="menu-editor-panel"
+          role="tabpanel"
+          aria-labelledby="menu-editor-tab"
+        >
+          <fieldset disabled={isPublished} className="menu-editor-fields">
+            <legend className="visually-hidden">菜單欄位</legend>
           {draft.warnings.length > 0 ? (
             <fieldset>
               <legend>辨識警告</legend>
@@ -254,6 +391,7 @@ export function MenuReviewEditor({
                   {`分類 ${categoryIndex + 1} 名稱`}
                   <input
                     value={category.name}
+                    {...issueAttributes(`categories[${categoryIndex}].name`)}
                     onChange={(event) => {
                       const name = event.currentTarget.value;
                       updateCategory(categoryIndex, (current) => ({
@@ -307,6 +445,9 @@ export function MenuReviewEditor({
                         {`品項 ${itemIndex + 1} 名稱`}
                         <input
                           value={item.name}
+                          {...issueAttributes(
+                            `categories[${categoryIndex}].items[${itemIndex}].name`,
+                          )}
                           onChange={(event) => {
                             const name = event.currentTarget.value;
                             updateItem(categoryIndex, itemIndex, (current) => ({
@@ -317,14 +458,33 @@ export function MenuReviewEditor({
                         />
                       </label>
                       <label>
+                        {`品項 ${itemIndex + 1} 說明`}
+                        <textarea
+                          value={item.description ?? ""}
+                          onChange={(event) => {
+                            const description = event.currentTarget.value;
+                            updateItem(categoryIndex, itemIndex, (current) => ({
+                              ...current,
+                              description: description === "" ? null : description,
+                            }));
+                          }}
+                        />
+                      </label>
+                      <label>
                         {`品項 ${itemIndex + 1} 價格（TWD 整數）`}
                         <input
                           type="number"
                           min="0"
                           step="1"
-                          value={item.basePriceTwd}
+                          value={item.basePriceTwd ?? ""}
+                          {...issueAttributes(
+                            `categories[${categoryIndex}].items[${itemIndex}].basePriceTwd`,
+                          )}
                           onChange={(event) => {
-                            const basePriceTwd = Number(event.currentTarget.value);
+                            const basePriceTwd =
+                              event.currentTarget.value === ""
+                                ? null
+                                : Number(event.currentTarget.value);
                             updateItem(categoryIndex, itemIndex, (current) => ({
                               ...current,
                               basePriceTwd,
@@ -381,6 +541,9 @@ export function MenuReviewEditor({
                               {`選項群組 ${groupIndex + 1} 名稱`}
                               <input
                                 value={group.name}
+                                {...issueAttributes(
+                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].name`,
+                                )}
                                 onChange={(event) => {
                                   const name = event.currentTarget.value;
                                   updateGroup(
@@ -402,6 +565,9 @@ export function MenuReviewEditor({
                                 min="0"
                                 step="1"
                                 value={group.minSelect}
+                                {...issueAttributes(
+                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}]`,
+                                )}
                                 onChange={(event) => {
                                   const minSelect = Number(event.currentTarget.value);
                                   updateGroup(
@@ -423,6 +589,9 @@ export function MenuReviewEditor({
                                 min="1"
                                 step="1"
                                 value={group.maxSelect}
+                                {...issueAttributes(
+                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}]`,
+                                )}
                                 onChange={(event) => {
                                   const maxSelect = Number(event.currentTarget.value);
                                   updateGroup(
@@ -496,6 +665,9 @@ export function MenuReviewEditor({
                                     {`選項 ${optionIndex + 1} 名稱`}
                                     <input
                                       value={option.name}
+                                      {...issueAttributes(
+                                        `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].options[${optionIndex}].name`,
+                                      )}
                                       onChange={(event) => {
                                         const name = event.currentTarget.value;
                                         updateGroup(
@@ -524,11 +696,15 @@ export function MenuReviewEditor({
                                       type="number"
                                       min="0"
                                       step="1"
-                                      value={option.priceDeltaTwd}
+                                      value={option.priceDeltaTwd ?? ""}
+                                      {...issueAttributes(
+                                        `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].options[${optionIndex}].priceDeltaTwd`,
+                                      )}
                                       onChange={(event) => {
-                                        const priceDeltaTwd = Number(
-                                          event.currentTarget.value,
-                                        );
+                                        const priceDeltaTwd =
+                                          event.currentTarget.value === ""
+                                            ? null
+                                            : Number(event.currentTarget.value);
                                         updateGroup(
                                           categoryIndex,
                                           itemIndex,
@@ -683,47 +859,97 @@ export function MenuReviewEditor({
           >
             新增分類
           </button>
+          </fieldset>
         </div>
       )}
 
       <div className="menu-review-sticky-actions">
         <div role="status" aria-live="polite">
-          {`${issues.length} 個待處理問題 · ${
-            saveState === "saving"
-              ? "儲存中"
-              : saveState === "saved"
-                ? "已儲存"
-                : saveState === "publishing"
-                  ? "發布中"
-                  : "尚未儲存"
-          }`}
+          {isPublished
+            ? `${issues.length} 個待處理問題 · 已發布`
+            : `${issues.length} 個待處理問題 · ${
+                saveState === "saving"
+                  ? "儲存中"
+                  : saveState === "saved"
+                    ? "已儲存"
+                    : saveState === "publishing"
+                      ? "發布中"
+                      : "尚未儲存"
+              }`}
         </div>
         {issues.length > 0 ? (
           <ul aria-label="驗證問題">
             {issues.map((issue, index) => (
-              <li key={`${issue.path}:${issue.code}:${index}`}>
+              <li
+                id={issueElementId(issue.path)}
+                key={`${issue.path}:${issue.code}:${index}`}
+              >
                 {issue.message}
               </li>
             ))}
           </ul>
         ) : null}
         {errorMessage ? <p role="alert">{errorMessage}</p> : null}
-        <button type="button" disabled={busy} onClick={() => void saveDraft()}>
+        <button
+          type="button"
+          disabled={busy || isPublished}
+          onClick={() => void saveDraft()}
+        >
           儲存草稿
         </button>
         <button
           type="button"
-          disabled={issues.length > 0 || busy}
+          disabled={issues.length > 0 || busy || isPublished}
           onClick={() => void publish()}
         >
           發布菜單
         </button>
       </div>
 
-      {publishedQr ? (
-        // The QR encodes only the participant invite URL, never host credentials.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={publishedQr} alt="房間邀請 QR Code" />
+      {isPublished ? (
+        <section aria-label="發布結果">
+          {publishedInvite ? (
+            <>
+              <label>
+                邀請連結
+                <input readOnly value={publishedInvite.inviteUrl} />
+              </label>
+              <button
+                type="button"
+                onClick={() => void copyInviteLink()}
+              >
+                複製邀請連結
+              </button>
+              {publishedInvite.qrDataUrl ? (
+                // The QR encodes only the participant invite URL, never host credentials.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={publishedInvite.qrDataUrl}
+                  alt="房間邀請 QR Code"
+                />
+              ) : null}
+              {publishedInvite.qrFailed ? (
+                <button type="button" onClick={() => void retryQrCode()}>
+                  重試 QR Code
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => onPublished(`/rooms/${roomId}`)}
+              >
+                前往房間
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void rotateInvite()}
+            >
+              重新產生邀請連結
+            </button>
+          )}
+        </section>
       ) : null}
     </section>
   );

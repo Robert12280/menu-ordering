@@ -75,7 +75,8 @@ a:focus-visible {
 }
 
 .menu-review-editor button,
-.menu-review-editor input {
+.menu-review-editor input,
+.menu-review-editor textarea {
   min-height: 44px;
   font: inherit;
 }
@@ -97,9 +98,22 @@ a:focus-visible {
   font-weight: 650;
 }
 
-.menu-review-editor input:not([type="checkbox"]) {
+.menu-review-editor input:not([type="checkbox"]),
+.menu-review-editor textarea {
   width: 100%;
   padding: 0.625rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .menu-review-editor input[type="checkbox"] {

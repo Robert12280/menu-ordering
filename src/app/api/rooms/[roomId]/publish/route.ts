@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  authorizeMenuHost,
   MenuReviewError,
   publishRoom,
 } from "@/features/menu/server/review";
+import {
+  assertMutationMetadata,
+  MutationGuardError,
+  mutationGuardResponse,
+  readLimitedJson,
+  SMALL_MUTATION_MAX_BYTES,
+} from "@/lib/http/mutation-guard";
 
 const publishSchema = z
   .object({ expectedVersion: z.number().int().positive() })
@@ -49,9 +57,26 @@ export async function POST(request: Request, context: RouteContext) {
       { status: 404 },
     );
   }
-  const parsed = publishSchema.safeParse(
-    await request.json().catch(() => null),
-  );
+  try {
+    assertMutationMetadata(request, SMALL_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+  let authorization;
+  try {
+    authorization = await authorizeMenuHost(roomId);
+  } catch (error) {
+    return publicationError(error);
+  }
+  let body: unknown;
+  try {
+    body = await readLimitedJson(request, SMALL_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+  const parsed = publishSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: { code: "invalid_publish_request" } },
@@ -64,7 +89,7 @@ export async function POST(request: Request, context: RouteContext) {
       await publishRoom({
         roomId,
         expectedVersion: parsed.data.expectedVersion,
-      }),
+      }, authorization),
     );
   } catch (error) {
     return publicationError(error);
