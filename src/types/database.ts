@@ -388,6 +388,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_menu_image_upload: {
+        Args: {
+          p_byte_size: number
+          p_height: number
+          p_host_user_id: string
+          p_image_id: string
+          p_mime_type: string
+          p_room_id: string
+          p_width: number
+        }
+        Returns: {
+          image_id: string
+          job_id: string
+          position: number
+          status: string
+        }[]
+      }
       create_room: { Args: never; Returns: string }
       publish_room: { Args: { p_room_id: string }; Returns: string }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }

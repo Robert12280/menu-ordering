@@ -1,0 +1,270 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { createServiceRoleSupabaseClient, createUserScopedSupabaseClient } =
+  vi.hoisted(() => ({
+    createServiceRoleSupabaseClient: vi.fn(),
+    createUserScopedSupabaseClient: vi.fn(),
+  }));
+
+vi.mock("@/lib/supabase/server", () => ({
+  createServiceRoleSupabaseClient,
+  createUserScopedSupabaseClient,
+}));
+
+import { POST } from "./route";
+
+const ROOM_ID = "10000000-0000-4000-8000-000000000001";
+const IMAGE_ID = "20000000-0000-4000-8000-000000000002";
+const JOB_ID = "30000000-0000-4000-8000-000000000003";
+const HOST_ID = "40000000-0000-4000-8000-000000000004";
+
+function request(body: unknown) {
+  return new Request(`http://localhost/api/rooms/${ROOM_ID}/images`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function context() {
+  return { params: Promise.resolve({ roomId: ROOM_ID }) };
+}
+
+const normalizedMetadata = {
+  mimeType: "image/webp",
+  byteSize: 750_000,
+  width: 1500,
+  height: 1000,
+};
+
+const prepareBody = {
+  action: "prepare",
+  sourceMimeType: "image/jpeg",
+  sourceByteSize: 1_000_000,
+  ...normalizedMetadata,
+};
+
+const confirmBody = {
+  action: "confirm",
+  imageId: IMAGE_ID,
+  ...normalizedMetadata,
+};
+
+describe("POST /api/rooms/:roomId/images", () => {
+  const createSignedUploadUrl = vi.fn();
+  const download = vi.fn();
+  const remove = vi.fn();
+  const from = vi.fn();
+  const serviceRpc = vi.fn();
+  const userRpc = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(IMAGE_ID);
+    createServiceRoleSupabaseClient.mockReturnValue({
+      storage: {
+        from: vi.fn(() => ({ createSignedUploadUrl, download, remove })),
+      },
+      rpc: serviceRpc,
+    });
+    from.mockImplementation((table: string) => {
+      if (table === "rooms") {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: ROOM_ID },
+                error: null,
+              }),
+            })),
+          })),
+        };
+      }
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn().mockResolvedValue({ count: 7, error: null }),
+        })),
+      };
+    });
+    createUserScopedSupabaseClient.mockResolvedValue({
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: HOST_ID } },
+          error: null,
+        }),
+      },
+      from,
+      rpc: userRpc,
+    });
+    createSignedUploadUrl.mockResolvedValue({
+      data: {
+        path: `${ROOM_ID}/${IMAGE_ID}`,
+        token: "signed-upload-token",
+        signedUrl: "http://storage.local/signed-upload",
+      },
+      error: null,
+    });
+    remove.mockResolvedValue({ data: [], error: null });
+    download.mockResolvedValue({
+      data: new Blob([new Uint8Array(750_000)], { type: "image/webp" }),
+      error: null,
+    });
+    serviceRpc.mockResolvedValue({
+      data: [
+        {
+          image_id: IMAGE_ID,
+          job_id: JOB_ID,
+          position: 0,
+          status: "queued",
+        },
+      ],
+      error: null,
+    });
+  });
+
+  it("prepares a canonical signed path without creating an image or job", async () => {
+    const response = await POST(request(prepareBody), context());
+
+    expect(response.status).toBe(200);
+    expect(createSignedUploadUrl).toHaveBeenCalledWith(
+      `${ROOM_ID}/${IMAGE_ID}`,
+      { upsert: false },
+    );
+    expect(from).toHaveBeenCalledWith("rooms");
+    expect(from).toHaveBeenCalledWith("menu_images");
+    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(userRpc).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toEqual({
+      imageId: IMAGE_ID,
+      signedUpload: {
+        path: `${ROOM_ID}/${IMAGE_ID}`,
+        token: "signed-upload-token",
+      },
+    });
+  });
+
+  it("confirms the uploaded object by atomically creating the image and job", async () => {
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(201);
+    expect(createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(download).toHaveBeenCalledWith(`${ROOM_ID}/${IMAGE_ID}`);
+    expect(serviceRpc).toHaveBeenCalledWith("create_menu_image_upload", {
+      p_byte_size: 750_000,
+      p_height: 1000,
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_mime_type: "image/webp",
+      p_room_id: ROOM_ID,
+      p_width: 1500,
+    });
+    expect(userRpc).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toEqual({
+      imageId: IMAGE_ID,
+      jobId: JOB_ID,
+      position: 0,
+      status: "queued",
+    });
+  });
+
+  it.each([
+    [{ ...prepareBody, sourceMimeType: "image/gif" }, "unsupported_type"],
+    [{ ...prepareBody, sourceByteSize: 20_000_001 }, "source_too_large"],
+    [{ ...prepareBody, mimeType: "image/jpeg" }, "invalid_normalized_image"],
+    [{ ...prepareBody, byteSize: 4_000_001 }, "invalid_normalized_image"],
+    [{ ...prepareBody, width: 3001 }, "invalid_normalized_image"],
+  ])("rejects invalid image metadata before signing", async (body, code) => {
+    const response = await POST(request(body), context());
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: { code } });
+    expect(createServiceRoleSupabaseClient).not.toHaveBeenCalled();
+    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(userRpc).not.toHaveBeenCalled();
+  });
+
+  it("maps the atomic room image limit to conflict", async () => {
+    serviceRpc.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "room_image_limit" },
+    });
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "room_image_limit" },
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+  });
+
+  it("rejects a client-supplied storage path", async () => {
+    const response = await POST(
+      request({ ...confirmBody, storagePath: `${ROOM_ID}/another-image` }),
+      context(),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "invalid_normalized_image" },
+    });
+    expect(download).not.toHaveBeenCalled();
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects confirmation when the canonical object does not exist", async () => {
+    download.mockResolvedValue({
+      data: null,
+      error: { message: "Object not found" },
+    });
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "uploaded_object_missing" },
+    });
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "actual MIME",
+      new Blob([new Uint8Array(750_000)], { type: "image/jpeg" }),
+    ],
+    [
+      "actual bytes",
+      new Blob([new Uint8Array(4_000_001)], { type: "image/webp" }),
+    ],
+    [
+      "claimed bytes",
+      new Blob([new Uint8Array(749_999)], { type: "image/webp" }),
+    ],
+  ])("rejects a mismatch in %s", async (_label, object) => {
+    download.mockResolvedValue({ data: object, error: null });
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "invalid_uploaded_object" },
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
+  it("does not reveal a room owned by another user", async () => {
+    serviceRpc.mockResolvedValue({
+      data: null,
+      error: { code: "42501", message: "room not found or not owned" },
+    });
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "room_not_found" },
+    });
+    expect(remove).not.toHaveBeenCalled();
+  });
+});

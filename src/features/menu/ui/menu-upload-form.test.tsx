@@ -1,0 +1,185 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_SOURCE_BYTES } from "../domain/image-policy";
+import { MenuUploadForm } from "./menu-upload-form";
+
+const { getBrowserSupabaseClient, normalizeImage, uploadToSignedUrl } =
+  vi.hoisted(() => ({
+    getBrowserSupabaseClient: vi.fn(),
+    normalizeImage: vi.fn(),
+    uploadToSignedUrl: vi.fn(),
+  }));
+
+vi.mock("@/lib/supabase/browser", () => ({ getBrowserSupabaseClient }));
+vi.mock("../browser/normalize-image", () => ({ normalizeImage }));
+
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00,
+  0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+  0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63,
+  0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89,
+  0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+  0xae, 0x42, 0x60, 0x82,
+]);
+
+function pngFile(name: string): File {
+  return new File([PNG_BYTES], name, { type: "image/png" });
+}
+
+describe("MenuUploadForm", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn((file: File) => `blob:${file.name}`),
+      revokeObjectURL: vi.fn(),
+    });
+    normalizeImage.mockResolvedValue({
+      blob: new Blob([new Uint8Array(200)], { type: "image/webp" }),
+      width: 1,
+      height: 1,
+      mimeType: "image/webp",
+    });
+    uploadToSignedUrl.mockResolvedValue({ data: { path: "stored" }, error: null });
+    getBrowserSupabaseClient.mockReturnValue({
+      storage: { from: vi.fn(() => ({ uploadToSignedUrl })) },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects a ninth selected image", async () => {
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+    const input = screen.getByLabelText("選擇菜單圖片");
+
+    await user.upload(
+      input,
+      Array.from({ length: 8 }, (_, index) => pngFile(`${index + 1}.png`)),
+    );
+    await user.upload(input, pngFile("9.png"));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "每個房間最多上傳 8 張圖片",
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(8);
+  });
+
+  it("rejects a source that is one byte over the byte limit", async () => {
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+    const oversized = new File(
+      [new Uint8Array(MAX_SOURCE_BYTES + 1)],
+      "too-large.jpg",
+      { type: "image/jpeg" },
+    );
+
+    await user.upload(screen.getByLabelText("選擇菜單圖片"), oversized);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "每張原始圖片不得超過 20 MB",
+    );
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("reorders and removes selected image thumbnails", async () => {
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+
+    await user.upload(screen.getByLabelText("選擇菜單圖片"), [
+      pngFile("front.png"),
+      pngFile("back.png"),
+    ]);
+    await user.click(
+      screen.getByRole("button", { name: "將 back.png 往前移" }),
+    );
+
+    let items = screen.getAllByRole("listitem");
+    expect(within(items[0]).getByText("back.png")).toBeVisible();
+    expect(within(items[1]).getByText("front.png")).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: "移除 back.png" }),
+    );
+
+    items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(within(items[0]).getByText("front.png")).toBeVisible();
+  });
+
+  it("creates a room, normalizes images, and uploads with the signed token", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ roomId: "room-id" }), { status: 201 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            signedUpload: {
+              path: "room-id/image-id",
+              token: "signed-token",
+            },
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            jobId: "job-id",
+            position: 0,
+            status: "queued",
+          }),
+          { status: 201 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const file = pngFile("menu.png");
+    render(<MenuUploadForm />);
+
+    await user.upload(screen.getByLabelText("選擇菜單圖片"), file);
+    await user.click(
+      screen.getByRole("button", { name: "建立房間並上傳" }),
+    );
+
+    expect(normalizeImage).toHaveBeenCalledWith(file);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/rooms", {
+      method: "POST",
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/rooms/room-id/images");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      action: "prepare",
+      sourceMimeType: "image/png",
+      mimeType: "image/webp",
+    });
+    expect(uploadToSignedUrl).toHaveBeenCalledWith(
+      "room-id/image-id",
+      "signed-token",
+      expect.any(Blob),
+      { contentType: "image/webp" },
+    );
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/rooms/room-id/images");
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+      action: "confirm",
+      imageId: "image-id",
+      mimeType: "image/webp",
+      byteSize: 200,
+      width: 1,
+      height: 1,
+    });
+    expect(uploadToSignedUrl.mock.invocationCallOrder[0]).toBeLessThan(
+      fetchMock.mock.invocationCallOrder[2],
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 張圖片已排入辨識",
+    );
+  });
+});
