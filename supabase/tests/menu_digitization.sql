@@ -147,6 +147,7 @@ values (
   180,
   0
 );
+reset role;
 insert into public.menu_images (
   id,
   room_id,
@@ -160,6 +161,12 @@ values (
     || '/50000000-0000-0000-0000-000000000005',
   0
 );
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '10000000-0000-0000-0000-000000000001',
+  true
+);
 insert into storage.objects (bucket_id, name)
 values (
   'menu-images',
@@ -170,7 +177,7 @@ select ok(
   (select count(*) = 2 from public.rooms)
     and (select count(*) = 1 from public.menu_items)
     and (select count(*) = 1 from storage.objects where bucket_id = 'menu-images'),
-  'host can create and read its room, menu, and private image'
+  'host can create and read its room and menu, then upload a private image'
 );
 select throws_ok(
   format(

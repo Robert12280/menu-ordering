@@ -55,6 +55,8 @@ describe("POST /api/rooms/:roomId/images", () => {
   const download = vi.fn();
   const remove = vi.fn();
   const from = vi.fn();
+  const roomMaybeSingle = vi.fn();
+  const getUser = vi.fn();
   const serviceRpc = vi.fn();
   const userRpc = vi.fn();
 
@@ -67,15 +69,16 @@ describe("POST /api/rooms/:roomId/images", () => {
       },
       rpc: serviceRpc,
     });
+    roomMaybeSingle.mockResolvedValue({
+      data: { id: ROOM_ID },
+      error: null,
+    });
     from.mockImplementation((table: string) => {
       if (table === "rooms") {
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: { id: ROOM_ID },
-                error: null,
-              }),
+              maybeSingle: roomMaybeSingle,
             })),
           })),
         };
@@ -86,12 +89,13 @@ describe("POST /api/rooms/:roomId/images", () => {
         })),
       };
     });
+    getUser.mockResolvedValue({
+      data: { user: { id: HOST_ID } },
+      error: null,
+    });
     createUserScopedSupabaseClient.mockResolvedValue({
       auth: {
-        getUser: vi.fn().mockResolvedValue({
-          data: { user: { id: HOST_ID } },
-          error: null,
-        }),
+        getUser,
       },
       from,
       rpc: userRpc,
@@ -109,16 +113,27 @@ describe("POST /api/rooms/:roomId/images", () => {
       data: new Blob([new Uint8Array(750_000)], { type: "image/webp" }),
       error: null,
     });
-    serviceRpc.mockResolvedValue({
-      data: [
-        {
-          image_id: IMAGE_ID,
-          job_id: JOB_ID,
-          position: 0,
-          status: "queued",
-        },
-      ],
-      error: null,
+    serviceRpc.mockImplementation((functionName: string) => {
+      if (functionName === "prepare_menu_image_upload") {
+        return Promise.resolve({
+          data: `${ROOM_ID}/${IMAGE_ID}`,
+          error: null,
+        });
+      }
+      if (functionName === "abort_menu_image_upload") {
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({
+        data: [
+          {
+            image_id: IMAGE_ID,
+            job_id: JOB_ID,
+            position: 0,
+            status: "queued",
+          },
+        ],
+        error: null,
+      });
     });
   });
 
@@ -132,7 +147,11 @@ describe("POST /api/rooms/:roomId/images", () => {
     );
     expect(from).toHaveBeenCalledWith("rooms");
     expect(from).toHaveBeenCalledWith("menu_images");
-    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("prepare_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
     expect(userRpc).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toEqual({
       imageId: IMAGE_ID,
@@ -184,9 +203,14 @@ describe("POST /api/rooms/:roomId/images", () => {
   });
 
   it("maps the atomic room image limit to conflict", async () => {
-    serviceRpc.mockResolvedValue({
-      data: null,
-      error: { code: "P0001", message: "room_image_limit" },
+    serviceRpc.mockImplementation((functionName: string) => {
+      if (functionName === "abort_menu_image_upload") {
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({
+        data: null,
+        error: { code: "P0001", message: "room_image_limit" },
+      });
     });
 
     const response = await POST(request(confirmBody), context());
@@ -198,7 +222,7 @@ describe("POST /api/rooms/:roomId/images", () => {
     expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
   });
 
-  it("rejects a client-supplied storage path", async () => {
+  it("cleans an unreferenced canonical object for a strict-payload violation", async () => {
     const response = await POST(
       request({ ...confirmBody, storagePath: `${ROOM_ID}/another-image` }),
       context(),
@@ -209,7 +233,77 @@ describe("POST /api/rooms/:roomId/images", () => {
       error: { code: "invalid_normalized_image" },
     });
     expect(download).not.toHaveBeenCalled();
-    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+    expect(serviceRpc).not.toHaveBeenCalledWith(
+      "create_menu_image_upload",
+      expect.anything(),
+    );
+  });
+
+  it("cleans an unreferenced canonical object for invalid normalized metadata", async () => {
+    const response = await POST(
+      request({ ...confirmBody, width: 0 }),
+      context(),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "invalid_normalized_image" },
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+    expect(download).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(serviceRpc).not.toHaveBeenCalledWith(
+      "create_menu_image_upload",
+      expect.anything(),
+    );
+  });
+
+  it("does not delete a referenced object for a strict-payload violation", async () => {
+    serviceRpc.mockImplementation((functionName: string) => {
+      if (functionName === "abort_menu_image_upload") {
+        return Promise.resolve({ data: false, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const response = await POST(
+      request({ ...confirmBody, storagePath: `${ROOM_ID}/another-image` }),
+      context(),
+    );
+
+    expect(response.status).toBe(400);
+    expect(remove).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+  });
+
+  it("does not clean an object when the requester does not own the room", async () => {
+    roomMaybeSingle.mockResolvedValue({ data: null, error: null });
+
+    const response = await POST(
+      request({ ...confirmBody, storagePath: `${ROOM_ID}/another-image` }),
+      context(),
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "room_not_found" },
+    });
+    expect(createServiceRoleSupabaseClient).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("rejects confirmation when the canonical object does not exist", async () => {
@@ -224,7 +318,12 @@ describe("POST /api/rooms/:roomId/images", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "uploaded_object_missing" },
     });
-    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
   });
 
   it.each([
@@ -250,13 +349,26 @@ describe("POST /api/rooms/:roomId/images", () => {
       error: { code: "invalid_uploaded_object" },
     });
     expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
-    expect(serviceRpc).not.toHaveBeenCalled();
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(serviceRpc).not.toHaveBeenCalledWith(
+      "create_menu_image_upload",
+      expect.anything(),
+    );
   });
 
   it("does not reveal a room owned by another user", async () => {
-    serviceRpc.mockResolvedValue({
-      data: null,
-      error: { code: "42501", message: "room not found or not owned" },
+    serviceRpc.mockImplementation((functionName: string) => {
+      if (functionName === "create_menu_image_upload") {
+        return Promise.resolve({
+          data: null,
+          error: { code: "42501", message: "room not found or not owned" },
+        });
+      }
+      return Promise.resolve({ data: false, error: null });
     });
 
     const response = await POST(request(confirmBody), context());
@@ -265,6 +377,60 @@ describe("POST /api/rooms/:roomId/images", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "room_not_found" },
     });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("maps an idempotency conflict without deleting a referenced object", async () => {
+    serviceRpc.mockImplementation((functionName: string) => {
+      if (functionName === "abort_menu_image_upload") {
+        return Promise.resolve({ data: false, error: null });
+      }
+      return Promise.resolve({
+        data: null,
+        error: { code: "P0001", message: "image_confirmation_conflict" },
+      });
+    });
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "image_confirmation_conflict" },
+    });
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("aborts a prepared upload and removes its canonical object", async () => {
+    const response = await POST(
+      request({ action: "abort", imageId: IMAGE_ID }),
+      context(),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ aborted: true });
+    expect(serviceRpc).toHaveBeenCalledWith("abort_menu_image_upload", {
+      p_host_user_id: HOST_ID,
+      p_image_id: IMAGE_ID,
+      p_room_id: ROOM_ID,
+    });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+  });
+
+  it("does not remove an object when abort reports a confirmed reservation", async () => {
+    serviceRpc.mockResolvedValue({ data: false, error: null });
+
+    const response = await POST(
+      request({ action: "abort", imageId: IMAGE_ID }),
+      context(),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ aborted: false });
     expect(remove).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,16 @@ const confirmSchema = normalizedMetadataSchema.extend({
   imageId: z.string().uuid(),
 }).strict();
 
+const confirmIdentitySchema = z.object({
+  action: z.literal("confirm"),
+  imageId: z.string().uuid(),
+});
+
+const abortSchema = z.object({
+  action: z.literal("abort"),
+  imageId: z.string().uuid(),
+}).strict();
+
 interface RouteContext {
   params: Promise<{ roomId: string }>;
 }
@@ -73,9 +83,29 @@ async function activeImageCount(
   return count;
 }
 
-async function removeUploadedObject(storagePath: string) {
-  const serviceSupabase = createServiceRoleSupabaseClient();
-  return serviceSupabase.storage.from("menu-images").remove([storagePath]);
+async function abortPreparedUpload(
+  serviceSupabase: ReturnType<typeof createServiceRoleSupabaseClient>,
+  roomId: string,
+  hostUserId: string,
+  imageId: string,
+) {
+  const { data, error } = await serviceSupabase.rpc(
+    "abort_menu_image_upload",
+    {
+      p_room_id: roomId,
+      p_host_user_id: hostUserId,
+      p_image_id: imageId,
+    },
+  );
+  if (error || data !== true) {
+    return { aborted: false, error };
+  }
+
+  const storagePath = `${roomId}/${imageId}`;
+  const cleanup = await serviceSupabase.storage
+    .from("menu-images")
+    .remove([storagePath]);
+  return { aborted: true, error: cleanup.error };
 }
 
 export async function POST(request: Request, context: RouteContext) {
@@ -128,7 +158,8 @@ export async function POST(request: Request, context: RouteContext) {
       return errorResponse("invalid_normalized_image", 400);
     }
 
-    if (!(await verifiedHostId(userSupabase, roomId))) {
+    const hostUserId = await verifiedHostId(userSupabase, roomId);
+    if (!hostUserId) {
       return errorResponse("room_not_found", 404);
     }
     const count = await activeImageCount(userSupabase, roomId);
@@ -144,12 +175,38 @@ export async function POST(request: Request, context: RouteContext) {
     const imageId = crypto.randomUUID();
     const storagePath = `${roomId}/${imageId}`;
     const serviceSupabase = createServiceRoleSupabaseClient();
+    const { data: reservedPath, error: reservationError } =
+      await serviceSupabase.rpc("prepare_menu_image_upload", {
+        p_room_id: roomId,
+        p_host_user_id: hostUserId,
+        p_image_id: imageId,
+      });
+
+    if (reservationError || reservedPath !== storagePath) {
+      if (reservationError?.code === "42501") {
+        return errorResponse("room_not_found", 404);
+      }
+      if (reservationError?.message.includes("room_image_limit")) {
+        return errorResponse("room_image_limit", 409);
+      }
+      return errorResponse("upload_reservation_failed", 500);
+    }
+
     const { data: signedUpload, error: signingError } =
       await serviceSupabase.storage
         .from("menu-images")
         .createSignedUploadUrl(storagePath, { upsert: false });
 
     if (signingError || !signedUpload?.token) {
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        imageId,
+      );
+      if (cleanup.error) {
+        return errorResponse("upload_cleanup_failed", 500);
+      }
       return errorResponse("upload_signing_failed", 500);
     }
 
@@ -160,20 +217,43 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   if (action === "confirm") {
-    const parsed = confirmSchema.safeParse(rawBody);
-    if (!parsed.success) {
+    const identity = confirmIdentitySchema.safeParse(rawBody);
+    if (!identity.success) {
       return errorResponse("invalid_normalized_image", 400);
     }
-    const expectedPath = `${roomId}/${parsed.data.imageId}`;
     const hostUserId = await verifiedHostId(userSupabase, roomId);
     if (!hostUserId) {
       return errorResponse("room_not_found", 404);
     }
 
     const serviceSupabase = createServiceRoleSupabaseClient();
+    const expectedPath = `${roomId}/${identity.data.imageId}`;
+    const parsed = confirmSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        identity.data.imageId,
+      );
+      if (cleanup.error) {
+        return errorResponse("upload_cleanup_failed", 500);
+      }
+      return errorResponse("invalid_normalized_image", 400);
+    }
+
     const { data: uploadedObject, error: downloadError } =
       await serviceSupabase.storage.from("menu-images").download(expectedPath);
     if (downloadError || !uploadedObject) {
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        parsed.data.imageId,
+      );
+      if (cleanup.error) {
+        return errorResponse("upload_cleanup_failed", 500);
+      }
       return errorResponse("uploaded_object_missing", 400);
     }
     if (
@@ -182,9 +262,12 @@ export async function POST(request: Request, context: RouteContext) {
       uploadedObject.size > MAX_NORMALIZED_BYTES ||
       uploadedObject.size !== parsed.data.byteSize
     ) {
-      const cleanup = await serviceSupabase.storage
-        .from("menu-images")
-        .remove([expectedPath]);
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        parsed.data.imageId,
+      );
       if (cleanup.error) {
         return errorResponse("upload_cleanup_failed", 500);
       }
@@ -208,19 +291,38 @@ export async function POST(request: Request, context: RouteContext) {
       if (error.code === "42501") {
         return errorResponse("room_not_found", 404);
       }
-      const cleanup = await removeUploadedObject(expectedPath);
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        parsed.data.imageId,
+      );
       if (cleanup.error) {
         return errorResponse("upload_cleanup_failed", 500);
       }
       if (error.message.includes("room_image_limit")) {
         return errorResponse("room_image_limit", 409);
       }
+      if (error.message.includes("image_confirmation_conflict")) {
+        return errorResponse("image_confirmation_conflict", 409);
+      }
+      if (error.message.includes("upload_reservation_aborted")) {
+        return errorResponse("upload_reservation_aborted", 409);
+      }
+      if (error.message.includes("upload_reservation_expired")) {
+        return errorResponse("upload_reservation_expired", 409);
+      }
       return errorResponse("image_confirmation_failed", 500);
     }
 
     const row = (data as AtomicUploadRow[] | null)?.[0];
     if (!row) {
-      const cleanup = await removeUploadedObject(expectedPath);
+      const cleanup = await abortPreparedUpload(
+        serviceSupabase,
+        roomId,
+        hostUserId,
+        parsed.data.imageId,
+      );
       if (cleanup.error) {
         return errorResponse("upload_cleanup_failed", 500);
       }
@@ -236,6 +338,32 @@ export async function POST(request: Request, context: RouteContext) {
       },
       { status: 201 },
     );
+  }
+
+  if (action === "abort") {
+    const parsed = abortSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return errorResponse("invalid_upload_action", 400);
+    }
+    const hostUserId = await verifiedHostId(userSupabase, roomId);
+    if (!hostUserId) {
+      return errorResponse("room_not_found", 404);
+    }
+
+    const serviceSupabase = createServiceRoleSupabaseClient();
+    const cleanup = await abortPreparedUpload(
+      serviceSupabase,
+      roomId,
+      hostUserId,
+      parsed.data.imageId,
+    );
+    if (cleanup.error) {
+      if ("code" in cleanup.error && cleanup.error.code === "42501") {
+        return errorResponse("room_not_found", 404);
+      }
+      return errorResponse("upload_cleanup_failed", 500);
+    }
+    return NextResponse.json({ aborted: cleanup.aborted });
   }
 
   return errorResponse("invalid_upload_action", 400);

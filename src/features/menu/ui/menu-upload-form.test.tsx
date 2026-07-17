@@ -111,6 +111,59 @@ describe("MenuUploadForm", () => {
     expect(within(items[0]).getByText("front.png")).toBeVisible();
   });
 
+  it("freezes removal and ordering controls while an upload is pending", async () => {
+    let resolveRoomRequest!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveRoomRequest = resolve;
+          }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+
+    await user.upload(screen.getByLabelText("選擇菜單圖片"), [
+      pngFile("front.png"),
+      pngFile("back.png"),
+    ]);
+    await user.click(
+      screen.getByRole("button", { name: "建立房間並上傳" }),
+    );
+
+    const moveBackForward = screen.getByRole("button", {
+      name: "將 back.png 往前移",
+    });
+    const moveFrontBackward = screen.getByRole("button", {
+      name: "將 front.png 往後移",
+    });
+    const removeFront = screen.getByRole("button", {
+      name: "移除 front.png",
+    });
+    expect(moveBackForward).toBeDisabled();
+    expect(moveFrontBackward).toBeDisabled();
+    expect(removeFront).toBeDisabled();
+
+    await user.click(moveBackForward);
+    await user.click(removeFront);
+
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(within(items[0]).getByText("front.png")).toBeVisible();
+    expect(within(items[1]).getByText("back.png")).toBeVisible();
+
+    resolveRoomRequest(
+      new Response(JSON.stringify({ error: { code: "test_complete" } }), {
+        status: 500,
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "上傳失敗，請稍後再試",
+    );
+  });
+
   it("creates a room, normalizes images, and uploads with the signed token", async () => {
     const fetchMock = vi
       .fn()
@@ -180,6 +233,57 @@ describe("MenuUploadForm", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent(
       "1 張圖片已排入辨識",
+    );
+  });
+
+  it("aborts the reservation when the signed upload transport fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ roomId: "room-id" }), { status: 201 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            signedUpload: {
+              path: "room-id/image-id",
+              token: "signed-token",
+            },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ aborted: true }), { status: 200 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    uploadToSignedUrl.mockResolvedValue({
+      data: null,
+      error: { message: "transport failed" },
+    });
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+
+    await user.upload(
+      screen.getByLabelText("選擇菜單圖片"),
+      pngFile("menu.png"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "建立房間並上傳" }),
+    );
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/rooms/room-id/images",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "abort", imageId: "image-id" }),
+      },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "圖片傳輸失敗，請稍後再試",
     );
   });
 });

@@ -167,9 +167,21 @@ export function MenuUploadForm() {
             prepared.signedUpload.token,
             normalized.blob,
             { contentType: normalized.mimeType },
-          );
+        );
 
         if (error) {
+          try {
+            await fetch(`/api/rooms/${room.roomId}/images`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                action: "abort",
+                imageId: prepared.imageId,
+              }),
+            });
+          } catch {
+            // The original transport failure remains the actionable UI error.
+          }
           throw new Error("圖片傳輸失敗，請稍後再試");
         }
 
@@ -235,7 +247,7 @@ export function MenuUploadForm() {
             <button
               type="button"
               aria-label={`將 ${image.file.name} 往前移`}
-              disabled={index === 0}
+              disabled={isUploading || index === 0}
               onClick={() => move(index, -1)}
             >
               往前
@@ -243,7 +255,7 @@ export function MenuUploadForm() {
             <button
               type="button"
               aria-label={`將 ${image.file.name} 往後移`}
-              disabled={index === images.length - 1}
+              disabled={isUploading || index === images.length - 1}
               onClick={() => move(index, 1)}
             >
               往後
@@ -251,6 +263,7 @@ export function MenuUploadForm() {
             <button
               type="button"
               aria-label={`移除 ${image.file.name}`}
+              disabled={isUploading}
               onClick={() => remove(image.id)}
             >
               移除

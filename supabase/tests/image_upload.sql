@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists dblink with schema extensions;
 
-select plan(13);
+select plan(38);
 
 select has_function(
   'public',
@@ -45,6 +45,83 @@ select ok(
     'execute'
   ),
   'only service-role callers can execute image confirmation'
+);
+
+select has_table(
+  'public',
+  'menu_image_upload_reservations',
+  'upload reservation table exists'
+);
+
+select ok(
+  (
+    select relrowsecurity
+    from pg_class
+    where oid = 'public.menu_image_upload_reservations'::regclass
+  ),
+  'upload reservations have row-level security enabled'
+);
+
+select has_function(
+  'public',
+  'prepare_menu_image_upload',
+  array['uuid', 'uuid', 'uuid'],
+  'service-only prepare RPC exists'
+);
+
+select has_function(
+  'public',
+  'abort_menu_image_upload',
+  array['uuid', 'uuid', 'uuid'],
+  'service-only abort RPC exists'
+);
+
+select ok(
+  has_function_privilege(
+    'service_role',
+    'public.prepare_menu_image_upload(uuid,uuid,uuid)',
+    'execute'
+  )
+  and has_function_privilege(
+    'service_role',
+    'public.abort_menu_image_upload(uuid,uuid,uuid)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'public.prepare_menu_image_upload(uuid,uuid,uuid)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'public.abort_menu_image_upload(uuid,uuid,uuid)',
+    'execute'
+  ),
+  'only service-role callers can prepare or abort upload reservations'
+);
+
+select ok(
+  not has_table_privilege(
+    'authenticated',
+    'public.menu_image_upload_reservations',
+    'insert'
+  )
+  and not has_table_privilege(
+    'authenticated',
+    'public.menu_image_upload_reservations',
+    'update'
+  )
+  and not has_table_privilege(
+    'authenticated',
+    'public.menu_image_upload_reservations',
+    'delete'
+  )
+  and not has_table_privilege(
+    'anon',
+    'public.menu_image_upload_reservations',
+    'insert'
+  ),
+  'browser roles have no upload reservation DML privileges'
 );
 
 insert into auth.users (id)
@@ -99,8 +176,21 @@ begin
     values (
       'menu-images',
       current_setting('test.upload_room_id') || '/' || fixture_image_id
-    );
+    ) on conflict do nothing;
   end loop;
+  insert into storage.objects (bucket_id, name)
+  values
+    (
+      'menu-images',
+      current_setting('test.upload_room_id')
+        || '/54000000-0000-4000-8000-000000000004'
+    ),
+    (
+      'menu-images',
+      current_setting('test.upload_room_id')
+        || '/59000000-0000-4000-8000-000000000009'
+    )
+  on conflict do nothing;
 end;
 $storage_fixtures$;
 
@@ -125,6 +215,51 @@ select throws_ok(
   'room not found or not owned by host',
   'service role cannot confirm for the wrong host identity'
 );
+
+select is(
+  public.prepare_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '51000000-0000-4000-8000-000000000001'::uuid
+  ),
+  current_setting('test.upload_room_id')
+    || '/51000000-0000-4000-8000-000000000001',
+  'prepare creates a canonical server-owned reservation'
+);
+
+do $prepare_fixtures$
+declare
+  image_number integer;
+  fixture_image_id uuid;
+begin
+  for image_number in 2..8 loop
+    fixture_image_id := (
+      '51000000-0000-4000-8000-'
+      || lpad(image_number::text, 12, '0')
+    )::uuid;
+    perform public.prepare_menu_image_upload(
+      current_setting('test.upload_room_id')::uuid,
+      '11000000-0000-4000-8000-000000000001'::uuid,
+      fixture_image_id
+    );
+  end loop;
+  perform public.prepare_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '50000000-0000-4000-8000-000000000000'::uuid
+  );
+  perform public.prepare_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '54000000-0000-4000-8000-000000000004'::uuid
+  );
+  perform public.prepare_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '59000000-0000-4000-8000-000000000009'::uuid
+  );
+end;
+$prepare_fixtures$;
 
 select throws_ok(
   format(
@@ -188,6 +323,289 @@ select ok(
 );
 
 set local role service_role;
+
+select results_eq(
+  format(
+    $sql$
+      select image_id, job_id, position, status
+      from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid,
+        'image/webp',
+        750000,
+        1500,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  format(
+    $sql$
+      select image_id, job_id, position, status
+      from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid,
+        'image/webp',
+        750000,
+        1500,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  'an exact confirmation retry returns the existing image and job'
+);
+
+reset role;
+select ok(
+  (
+    select count(*) = 1
+    from public.menu_images
+    where room_id = current_setting('test.upload_room_id')::uuid
+  )
+  and (
+    select count(*) = 1
+    from public.recognition_jobs
+    where room_id = current_setting('test.upload_room_id')::uuid
+  ),
+  'an exact retry does not create duplicate images or jobs'
+);
+
+set local role service_role;
+select throws_ok(
+  format(
+    $sql$
+      select * from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid,
+        'image/webp',
+        750000,
+        1499,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  'P0001',
+  'image_confirmation_conflict',
+  'a retry with mismatched metadata returns a stable conflict'
+);
+
+select is(
+  public.abort_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '51000000-0000-4000-8000-000000000001'::uuid
+  ),
+  false,
+  'confirm-first makes abort refuse to delete the referenced object'
+);
+
+select is(
+  public.abort_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '54000000-0000-4000-8000-000000000004'::uuid
+  ),
+  true,
+  'abort atomically transitions a prepared reservation to aborted'
+);
+
+select throws_ok(
+  format(
+    $sql$
+      select * from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '54000000-0000-4000-8000-000000000004'::uuid,
+        'image/webp',
+        750000,
+        1500,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  'P0001',
+  'upload_reservation_aborted',
+  'abort-first makes a later confirmation fail without inserting rows'
+);
+
+reset role;
+
+select ok(
+  has_table_privilege('authenticated', 'public.menu_images', 'select')
+  and not has_table_privilege(
+    'authenticated', 'public.menu_images', 'insert'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.menu_images', 'update'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.menu_images', 'delete'
+  )
+  and has_table_privilege('authenticated', 'public.recognition_jobs', 'select')
+  and not has_table_privilege(
+    'authenticated', 'public.recognition_jobs', 'insert'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.recognition_jobs', 'update'
+  )
+  and not has_table_privilege(
+    'authenticated', 'public.recognition_jobs', 'delete'
+  ),
+  'authenticated hosts retain SELECT but have no image or job DML grants'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '11000000-0000-4000-8000-000000000001',
+  true
+);
+
+select ok(
+  (
+    select count(*) = 1
+    from public.menu_images
+    where room_id = current_setting('test.upload_room_id')::uuid
+  )
+  and (
+    select count(*) = 1
+    from public.recognition_jobs
+    where room_id = current_setting('test.upload_room_id')::uuid
+  ),
+  'the host can still select owned image and job rows through RLS'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  '22000000-0000-4000-8000-000000000002',
+  true
+);
+
+select ok(
+  (
+    select count(*) = 0
+    from public.menu_images
+    where room_id = current_setting('test.upload_room_id')::uuid
+  )
+  and (
+    select count(*) = 0
+    from public.recognition_jobs
+    where room_id = current_setting('test.upload_room_id')::uuid
+  ),
+  'another authenticated user cannot select the host image or job rows'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  '11000000-0000-4000-8000-000000000001',
+  true
+);
+
+select throws_ok(
+  format(
+    $sql$
+      insert into public.menu_images (
+        id, room_id, storage_path, mime_type, byte_size, width, height, position
+      ) values (
+        '55000000-0000-4000-8000-000000000005'::uuid,
+        %L::uuid,
+        %L || '/55000000-0000-4000-8000-000000000005',
+        'image/webp', 750000, 1500, 1000, 9
+      )
+    $sql$,
+    current_setting('test.upload_room_id'),
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table menu_images',
+  'authenticated hosts cannot directly insert menu images'
+);
+
+select throws_ok(
+  format(
+    'update public.menu_images set width = 1499 where room_id = %L::uuid',
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table menu_images',
+  'authenticated hosts cannot directly update menu images'
+);
+
+select throws_ok(
+  format(
+    'delete from public.menu_images where room_id = %L::uuid',
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table menu_images',
+  'authenticated hosts cannot directly delete menu images'
+);
+
+select throws_ok(
+  format(
+    $sql$
+      insert into public.recognition_jobs (room_id, image_id)
+      values (
+        %L::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table recognition_jobs',
+  'authenticated hosts cannot directly insert recognition jobs'
+);
+
+select throws_ok(
+  format(
+    'update public.recognition_jobs set status = ''failed'' where room_id = %L::uuid',
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table recognition_jobs',
+  'authenticated hosts cannot directly update recognition jobs'
+);
+
+select throws_ok(
+  format(
+    'delete from public.recognition_jobs where room_id = %L::uuid',
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table recognition_jobs',
+  'authenticated hosts cannot directly delete recognition jobs'
+);
+
+select throws_ok(
+  format(
+    $sql$
+      insert into public.menu_image_upload_reservations (
+        image_id, room_id, host_user_id, storage_path
+      ) values (
+        '56000000-0000-4000-8000-000000000006'::uuid,
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        %L || '/56000000-0000-4000-8000-000000000006'
+      )
+    $sql$,
+    current_setting('test.upload_room_id'),
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'permission denied for table menu_image_upload_reservations',
+  'authenticated hosts cannot directly create upload reservations'
+);
+
+reset role;
+set local role service_role;
+
 select throws_ok(
   format(
     $sql$
@@ -266,6 +684,41 @@ select ok(
   'the room limit leaves exactly eight images and eight jobs'
 );
 
+set local role service_role;
+select results_eq(
+  format(
+    $sql$
+      select image_id, job_id, position, status
+      from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid,
+        'image/webp',
+        750000,
+        1500,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  format(
+    $sql$
+      select image_id, job_id, position, status
+      from public.create_menu_image_upload(
+        %L::uuid,
+        '11000000-0000-4000-8000-000000000001'::uuid,
+        '51000000-0000-4000-8000-000000000001'::uuid,
+        'image/webp',
+        750000,
+        1500,
+        1000
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  'an existing image retry succeeds even when the room is already full'
+);
+
 reset role;
 
 select extensions.dblink_connect(
@@ -304,11 +757,17 @@ select extensions.dblink_exec(
     insert into auth.users (id)
     values ('33000000-0000-4000-8000-000000000003');
     insert into public.rooms (id, host_user_id, code)
-    values (
-      '44000000-0000-4000-8000-000000000004',
-      '33000000-0000-4000-8000-000000000003',
-      'D4MNPR'
-    );
+    values
+      (
+        '44000000-0000-4000-8000-000000000004',
+        '33000000-0000-4000-8000-000000000003',
+        'D4MNPR'
+      ),
+      (
+        '45000000-0000-4000-8000-000000000005',
+        '33000000-0000-4000-8000-000000000003',
+        'D4JDEM'
+      );
     do $remote_fixture$
     declare
       image_number integer;
@@ -356,8 +815,41 @@ select extensions.dblink_exec(
           'menu-images',
           '44000000-0000-4000-8000-000000000004/'
             || '72000000-0000-4000-8000-000000000009'
+        ),
+        (
+          'menu-images',
+          '45000000-0000-4000-8000-000000000005/'
+            || '73000000-0000-4000-8000-000000000010'
         )
       on conflict do nothing;
+      insert into public.menu_image_upload_reservations (
+        image_id,
+        room_id,
+        host_user_id,
+        storage_path
+      )
+      values
+        (
+          '71000000-0000-4000-8000-000000000008',
+          '44000000-0000-4000-8000-000000000004',
+          '33000000-0000-4000-8000-000000000003',
+          '44000000-0000-4000-8000-000000000004/'
+            || '71000000-0000-4000-8000-000000000008'
+        ),
+        (
+          '72000000-0000-4000-8000-000000000009',
+          '44000000-0000-4000-8000-000000000004',
+          '33000000-0000-4000-8000-000000000003',
+          '44000000-0000-4000-8000-000000000004/'
+            || '72000000-0000-4000-8000-000000000009'
+        ),
+        (
+          '73000000-0000-4000-8000-000000000010',
+          '45000000-0000-4000-8000-000000000005',
+          '33000000-0000-4000-8000-000000000003',
+          '45000000-0000-4000-8000-000000000005/'
+            || '73000000-0000-4000-8000-000000000010'
+        );
     end;
     $remote_fixture$;
   $$
@@ -453,6 +945,136 @@ select ok(
   pg_temp.concurrent_confirmations_leave_eight(),
   'two concurrent confirmations from seven images allow exactly one insert'
 );
+
+select extensions.dblink_connect(
+  'upload_same_a',
+  format(
+    'host=%s port=%s dbname=%I user=postgres password=postgres',
+    inet_server_addr(),
+    inet_server_port(),
+    current_database()
+  )
+);
+select extensions.dblink_connect(
+  'upload_same_b',
+  format(
+    'host=%s port=%s dbname=%I user=postgres password=postgres',
+    inet_server_addr(),
+    inet_server_port(),
+    current_database()
+  )
+);
+select extensions.dblink_exec('upload_same_a', 'set role service_role');
+select extensions.dblink_exec('upload_same_b', 'set role service_role');
+
+create function pg_temp.concurrent_same_id_returns_existing()
+returns boolean
+language plpgsql
+as $concurrency$
+declare
+  first_succeeded boolean := true;
+  second_succeeded boolean := true;
+  first_result text;
+  second_result text;
+  remote_image_count bigint;
+  remote_job_count bigint;
+  remote_confirmed boolean;
+begin
+  perform extensions.dblink_send_query(
+    'upload_same_a',
+    $remote$
+      with confirmation as materialized (
+        select *
+        from public.create_menu_image_upload(
+          '45000000-0000-4000-8000-000000000005',
+          '33000000-0000-4000-8000-000000000003',
+          '73000000-0000-4000-8000-000000000010',
+          'image/webp',
+          750000,
+          1500,
+          1000
+        )
+      ), delayed as materialized (
+        select pg_sleep(0.5)
+      )
+      select
+        confirmation.image_id::text || '|'
+          || confirmation.job_id::text || '|'
+          || confirmation.position::text || '|'
+          || confirmation.status
+      from confirmation
+      cross join delayed
+    $remote$
+  );
+  perform pg_sleep(0.05);
+  perform extensions.dblink_send_query(
+    'upload_same_b',
+    $remote$
+      select
+        confirmation.image_id::text || '|'
+          || confirmation.job_id::text || '|'
+          || confirmation.position::text || '|'
+          || confirmation.status
+      from public.create_menu_image_upload(
+        '45000000-0000-4000-8000-000000000005',
+        '33000000-0000-4000-8000-000000000003',
+        '73000000-0000-4000-8000-000000000010',
+        'image/webp',
+        750000,
+        1500,
+        1000
+      ) as confirmation
+    $remote$
+  );
+
+  begin
+    select result
+    into first_result
+    from extensions.dblink_get_result('upload_same_a') as response(result text);
+  exception when others then
+    first_succeeded := false;
+  end;
+
+  begin
+    select result
+    into second_result
+    from extensions.dblink_get_result('upload_same_b') as response(result text);
+  exception when others then
+    second_succeeded := false;
+  end;
+
+  select image_count, job_count, is_confirmed
+  into remote_image_count, remote_job_count, remote_confirmed
+  from extensions.dblink(
+    'upload_check',
+    $query$
+      select
+        (select count(*) from public.menu_images
+          where room_id = '45000000-0000-4000-8000-000000000005'),
+        (select count(*) from public.recognition_jobs
+          where room_id = '45000000-0000-4000-8000-000000000005'),
+        (select state = 'confirmed'
+          from public.menu_image_upload_reservations
+          where image_id = '73000000-0000-4000-8000-000000000010')
+    $query$
+  ) as counts(image_count bigint, job_count bigint, is_confirmed boolean);
+
+  return first_succeeded
+    and second_succeeded
+    and first_result = second_result
+    and remote_image_count = 1
+    and remote_job_count = 1
+    and remote_confirmed;
+end;
+$concurrency$;
+
+select ok(
+  pg_temp.concurrent_same_id_returns_existing(),
+  'two concurrent confirmations for one image return one identical result'
+);
+
+select extensions.dblink_disconnect('upload_same_a');
+select extensions.dblink_disconnect('upload_same_b');
 
 select extensions.dblink_disconnect('upload_a');
 select extensions.dblink_disconnect('upload_b');

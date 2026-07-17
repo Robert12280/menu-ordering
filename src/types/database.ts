@@ -69,6 +69,44 @@ export type Database = {
           },
         ]
       }
+      menu_image_upload_reservations: {
+        Row: {
+          created_at: string
+          expires_at: string
+          host_user_id: string
+          image_id: string
+          room_id: string
+          state: string
+          storage_path: string
+        }
+        Insert: {
+          created_at?: string
+          expires_at?: string
+          host_user_id: string
+          image_id: string
+          room_id: string
+          state?: string
+          storage_path: string
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          host_user_id?: string
+          image_id?: string
+          room_id?: string
+          state?: string
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "menu_image_upload_reservations_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       menu_images: {
         Row: {
           byte_size: number | null
@@ -388,6 +426,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      abort_menu_image_upload: {
+        Args: {
+          p_host_user_id: string
+          p_image_id: string
+          p_room_id: string
+        }
+        Returns: boolean
+      }
       create_menu_image_upload: {
         Args: {
           p_byte_size: number
@@ -406,6 +452,14 @@ export type Database = {
         }[]
       }
       create_room: { Args: never; Returns: string }
+      prepare_menu_image_upload: {
+        Args: {
+          p_host_user_id: string
+          p_image_id: string
+          p_room_id: string
+        }
+        Returns: string
+      }
       publish_room: { Args: { p_room_id: string }; Returns: string }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }
     }
