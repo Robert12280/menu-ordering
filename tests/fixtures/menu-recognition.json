@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "飲料 Drinks",
+      "items": [
+        {
+          "name": "紅茶 Black Tea",
+          "description": null,
+          "basePriceTwd": 40,
+          "optionGroups": [
+            {
+              "name": "大小 Size",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "大杯 Large",
+                  "priceDeltaTwd": 10
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}
