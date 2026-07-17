@@ -1,6 +1,6 @@
 begin;
 
-select plan(28);
+select plan(35);
 
 select has_table('public', 'rooms', 'rooms exists');
 select has_table('public', 'menu_items', 'menu_items exists');
@@ -86,6 +86,44 @@ select set_config(
   public.create_room()::text,
   true
 );
+select set_config(
+  'test.protected_room_id',
+  public.create_room()::text,
+  true
+);
+select throws_ok(
+  format(
+    'update public.rooms set status = ''open'' where id = %L::uuid',
+    current_setting('test.protected_room_id')
+  ),
+  '42501',
+  'permission denied for table rooms',
+  'host cannot bypass publication by directly opening an empty draft room'
+);
+select throws_ok(
+  format(
+    $sql$
+      update public.rooms
+      set id = '60000000-0000-0000-0000-000000000006',
+          host_user_id = '10000000-0000-0000-0000-000000000001',
+          code = 'ABCDEF',
+          version = 99,
+          invite_token_hash = decode(repeat('00', 32), 'hex')
+      where id = %L::uuid
+    $sql$,
+    current_setting('test.protected_room_id')
+  ),
+  '42501',
+  'permission denied for table rooms',
+  'host cannot directly mutate room identity, ownership, code, version, or invite hash'
+);
+select lives_ok(
+  format(
+    'update public.rooms set last_activity_at = now() where id = %L::uuid',
+    current_setting('test.host_room_id')
+  ),
+  'host can still update room activity time'
+);
 insert into public.categories (id, room_id, name, position)
 values (
   '30000000-0000-0000-0000-000000000003',
@@ -129,10 +167,77 @@ values (
     || '/50000000-0000-0000-0000-000000000005'
 );
 select ok(
-  (select count(*) = 1 from public.rooms)
+  (select count(*) = 2 from public.rooms)
     and (select count(*) = 1 from public.menu_items)
     and (select count(*) = 1 from storage.objects where bucket_id = 'menu-images'),
   'host can create and read its room, menu, and private image'
+);
+select throws_ok(
+  format(
+    'insert into storage.objects (bucket_id, name) values (''menu-images'', %L)',
+    current_setting('test.host_room_id')
+      || '/extra/50000000-0000-0000-0000-000000000005'
+  ),
+  '42501',
+  'new row violates row-level security policy for table "objects"',
+  'host cannot insert a non-canonical image object path'
+);
+reset role;
+
+insert into storage.objects (bucket_id, name)
+values (
+  'menu-images',
+  current_setting('test.host_room_id')
+    || '/legacy/50000000-0000-0000-0000-000000000005'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '10000000-0000-0000-0000-000000000001',
+  true
+);
+select is(
+  (
+    select count(*)
+    from storage.objects
+    where name = current_setting('test.host_room_id')
+      || '/legacy/50000000-0000-0000-0000-000000000005'
+  ),
+  0::bigint,
+  'host cannot select a legacy non-canonical image object path'
+);
+select results_eq(
+  format(
+    $sql$
+      with updated as (
+      update storage.objects
+      set metadata = '{}'::jsonb
+      where name = %L
+      returning 1
+      )
+      select count(*) from updated
+    $sql$,
+    current_setting('test.host_room_id')
+      || '/legacy/50000000-0000-0000-0000-000000000005'
+  ),
+  $$ values (0::bigint) $$,
+  'host cannot update a legacy non-canonical image object path'
+);
+select ok(
+  (
+    select count(*) = 1
+      and bool_and(
+        cmd = 'ALL'
+        and qual ~ 'name = menu_images\.storage_path'
+        and with_check ~ 'name = menu_images\.storage_path'
+      )
+    from pg_catalog.pg_policies
+    where schemaname = 'storage'
+      and tablename = 'objects'
+      and policyname = 'host_manage_menu_image_objects'
+  ),
+  'one FOR ALL storage policy uses the canonical path for USING and WITH CHECK'
 );
 reset role;
 
@@ -189,16 +294,9 @@ select ok(
 );
 reset role;
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  '10000000-0000-0000-0000-000000000001',
-  true
-);
 update public.rooms
 set status = 'reviewing'
 where id = current_setting('test.host_room_id')::uuid;
-reset role;
 
 set local role authenticated;
 select set_config(

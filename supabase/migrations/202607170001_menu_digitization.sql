@@ -520,7 +520,9 @@ with check (
   )
 );
 
-grant select, update on public.rooms to authenticated;
+grant select on public.rooms to authenticated;
+revoke update on public.rooms from authenticated;
+grant update (last_activity_at) on public.rooms to authenticated;
 grant select, insert, update, delete on public.menu_images to authenticated;
 grant select, insert, update, delete on public.recognition_jobs to authenticated;
 grant select, insert, update, delete on public.categories to authenticated;
@@ -561,7 +563,8 @@ using (
     select 1
     from public.menu_images
     join public.rooms on rooms.id = menu_images.room_id
-    where menu_images.room_id::text = (storage.foldername(name))[1]
+    where name = menu_images.storage_path
+      and menu_images.room_id::text = (storage.foldername(name))[1]
       and menu_images.id::text = storage.filename(name)
       and rooms.host_user_id = (select auth.uid())
   )
@@ -572,7 +575,8 @@ with check (
     select 1
     from public.menu_images
     join public.rooms on rooms.id = menu_images.room_id
-    where menu_images.room_id::text = (storage.foldername(name))[1]
+    where name = menu_images.storage_path
+      and menu_images.room_id::text = (storage.foldername(name))[1]
       and menu_images.id::text = storage.filename(name)
       and rooms.host_user_id = (select auth.uid())
   )
