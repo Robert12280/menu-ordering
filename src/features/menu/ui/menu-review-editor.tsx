@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import {
   validateMenuDraft,
@@ -22,10 +22,17 @@ interface MenuReviewEditorProps {
 type SaveState = "idle" | "saving" | "saved" | "publishing" | "rotating";
 
 interface PublishedInvite {
+  roomId: string;
   inviteToken: string;
   inviteUrl: string;
   qrDataUrl?: string;
   qrFailed?: boolean;
+}
+
+const RAW_INVITE_TOKEN_PATTERN = /^[0-9a-f]{32}$/;
+
+function roomInviteStorageKey(roomId: string): string {
+  return `room:${roomId}:invite-token`;
 }
 
 function issueElementId(path: string): string {
@@ -87,11 +94,63 @@ export function MenuReviewEditor({
   const [errorMessage, setErrorMessage] = useState<string>();
   const [isPublished, setIsPublished] = useState(initiallyPublished);
   const [publishedInvite, setPublishedInvite] = useState<PublishedInvite>();
+  const [recoveryCheckedRoomId, setRecoveryCheckedRoomId] = useState<
+    string | null
+  >(initiallyPublished ? null : roomId);
   const issues = useMemo(() => validateMenuDraft(draft), [draft]);
   const issuesByPath = useMemo(
     () => new Map(issues.map((issue) => [issue.path, issue])),
     [issues],
   );
+  const activePublishedInvite =
+    publishedInvite?.roomId === roomId ? publishedInvite : undefined;
+  const tokenRecoveryComplete =
+    !initiallyPublished || recoveryCheckedRoomId === roomId;
+
+  useEffect(() => {
+    if (!initiallyPublished) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      let inviteToken: string | null;
+      try {
+        inviteToken = window.sessionStorage.getItem(
+          roomInviteStorageKey(roomId),
+        );
+      } catch {
+        setRecoveryCheckedRoomId(roomId);
+        return;
+      }
+      if (!inviteToken || !RAW_INVITE_TOKEN_PATTERN.test(inviteToken)) {
+        setRecoveryCheckedRoomId(roomId);
+        return;
+      }
+
+      const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(inviteToken)}`;
+      setPublishedInvite({ roomId, inviteToken, inviteUrl });
+      setRecoveryCheckedRoomId(roomId);
+      void QRCode.toString(inviteUrl, { type: "svg" }).then(
+        (svg) => {
+          if (cancelled) return;
+          setPublishedInvite({
+            roomId,
+            inviteToken,
+            inviteUrl,
+            qrDataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+          });
+        },
+        () => {
+          if (cancelled) return;
+          setPublishedInvite({ roomId, inviteToken, inviteUrl, qrFailed: true });
+          setErrorMessage("已發布，但 QR Code 產生失敗");
+        },
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initiallyPublished, roomId]);
 
   function issueAttributes(path: string) {
     return issuesByPath.has(path)
@@ -209,13 +268,14 @@ export function MenuReviewEditor({
 
   async function preparePublishedInvite(inviteToken: string) {
     const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(inviteToken)}`;
-    setPublishedInvite({ inviteToken, inviteUrl });
+    setPublishedInvite({ roomId, inviteToken, inviteUrl });
+    setRecoveryCheckedRoomId(roomId);
     setErrorMessage(undefined);
 
     let storageFailed = false;
     try {
       window.sessionStorage.setItem(
-        `room:${roomId}:invite-token`,
+        roomInviteStorageKey(roomId),
         inviteToken,
       );
     } catch {
@@ -225,6 +285,7 @@ export function MenuReviewEditor({
     try {
       const svg = await QRCode.toString(inviteUrl, { type: "svg" });
       setPublishedInvite({
+        roomId,
         inviteToken,
         inviteUrl,
         qrDataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
@@ -233,19 +294,19 @@ export function MenuReviewEditor({
         setErrorMessage("已發布，但無法在此瀏覽器保存邀請憑證");
       }
     } catch {
-      setPublishedInvite({ inviteToken, inviteUrl, qrFailed: true });
+      setPublishedInvite({ roomId, inviteToken, inviteUrl, qrFailed: true });
       setErrorMessage("已發布，但 QR Code 產生失敗");
     }
   }
 
   async function retryQrCode() {
-    if (!publishedInvite) return;
+    if (!activePublishedInvite) return;
     try {
-      const svg = await QRCode.toString(publishedInvite.inviteUrl, {
+      const svg = await QRCode.toString(activePublishedInvite.inviteUrl, {
         type: "svg",
       });
       setPublishedInvite({
-        ...publishedInvite,
+        ...activePublishedInvite,
         qrDataUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
         qrFailed: false,
       });
@@ -256,10 +317,10 @@ export function MenuReviewEditor({
   }
 
   async function copyInviteLink() {
-    if (!publishedInvite) return;
+    if (!activePublishedInvite) return;
     try {
       if (!navigator.clipboard) throw new Error("clipboard_unavailable");
-      await navigator.clipboard.writeText(publishedInvite.inviteUrl);
+      await navigator.clipboard.writeText(activePublishedInvite.inviteUrl);
       setErrorMessage(undefined);
     } catch {
       setErrorMessage("複製失敗，請手動選取邀請連結");
@@ -908,11 +969,11 @@ export function MenuReviewEditor({
 
       {isPublished ? (
         <section aria-label="發布結果">
-          {publishedInvite ? (
+          {activePublishedInvite ? (
             <>
               <label>
                 邀請連結
-                <input readOnly value={publishedInvite.inviteUrl} />
+                <input readOnly value={activePublishedInvite.inviteUrl} />
               </label>
               <button
                 type="button"
@@ -920,15 +981,15 @@ export function MenuReviewEditor({
               >
                 複製邀請連結
               </button>
-              {publishedInvite.qrDataUrl ? (
+              {activePublishedInvite.qrDataUrl ? (
                 // The QR encodes only the participant invite URL, never host credentials.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={publishedInvite.qrDataUrl}
+                  src={activePublishedInvite.qrDataUrl}
                   alt="房間邀請 QR Code"
                 />
               ) : null}
-              {publishedInvite.qrFailed ? (
+              {activePublishedInvite.qrFailed ? (
                 <button type="button" onClick={() => void retryQrCode()}>
                   重試 QR Code
                 </button>
@@ -940,7 +1001,7 @@ export function MenuReviewEditor({
                 前往房間
               </button>
             </>
-          ) : (
+          ) : tokenRecoveryComplete ? (
             <button
               type="button"
               disabled={busy}
@@ -948,7 +1009,7 @@ export function MenuReviewEditor({
             >
               重新產生邀請連結
             </button>
-          )}
+          ) : null}
         </section>
       ) : null}
     </section>

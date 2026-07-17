@@ -1,6 +1,6 @@
 begin;
 
-select plan(28);
+select plan(35);
 
 select has_function(
   'public',
@@ -219,6 +219,182 @@ select is(
   ),
   'stale',
   'stale saves return the current locked draft instead of overwriting it'
+);
+
+create function pg_temp.try_duplicate_draft(p_categories jsonb)
+returns text
+language plpgsql
+as $$
+begin
+  begin
+    perform public.save_menu_draft(
+      '83000000-0000-4000-8000-000000000003',
+      '81000000-0000-4000-8000-000000000001',
+      2,
+      p_categories,
+      '[]'::jsonb
+    );
+    raise exception using
+      errcode = 'P0001', message = 'duplicate ids were accepted';
+  exception when others then
+    return sqlstate || ':' || sqlerrm;
+  end;
+end;
+$$;
+
+select is(
+  pg_temp.try_duplicate_draft(
+    '[
+      {"id":"92000000-0000-4000-8000-000000000012","name":"A","items":[]},
+      {"id":"92000000-0000-4000-8000-000000000012","name":"B","items":[]}
+    ]'::jsonb
+  ),
+  '22023:duplicate menu entity ids',
+  'a payload cannot repeat a category id'
+);
+select is(
+  pg_temp.try_duplicate_draft(
+    '[
+      {
+        "id":"94000000-0000-4000-8000-000000000014",
+        "name":"A",
+        "items":[{
+          "id":"93000000-0000-4000-8000-000000000013",
+          "name":"A1",
+          "description":null,
+          "basePriceTwd":1,
+          "optionGroups":[]
+        }]
+      },
+      {
+        "id":"95000000-0000-4000-8000-000000000015",
+        "name":"B",
+        "items":[{
+          "id":"93000000-0000-4000-8000-000000000013",
+          "name":"B1",
+          "description":null,
+          "basePriceTwd":1,
+          "optionGroups":[]
+        }]
+      }
+    ]'::jsonb
+  ),
+  '22023:duplicate menu entity ids',
+  'a payload cannot repeat an item id across categories'
+);
+select is(
+  pg_temp.try_duplicate_draft(
+    '[{
+      "id":"97000000-0000-4000-8000-000000000017",
+      "name":"A",
+      "items":[
+        {
+          "id":"98000000-0000-4000-8000-000000000018",
+          "name":"A1",
+          "description":null,
+          "basePriceTwd":1,
+          "optionGroups":[{
+            "id":"96000000-0000-4000-8000-000000000016",
+            "name":"G1",
+            "minSelect":0,
+            "maxSelect":1,
+            "options":[{
+              "id":"9a000000-0000-4000-8000-00000000001a",
+              "name":"O1",
+              "priceDeltaTwd":0
+            }]
+          }]
+        },
+        {
+          "id":"99000000-0000-4000-8000-000000000019",
+          "name":"A2",
+          "description":null,
+          "basePriceTwd":1,
+          "optionGroups":[{
+            "id":"96000000-0000-4000-8000-000000000016",
+            "name":"G2",
+            "minSelect":0,
+            "maxSelect":1,
+            "options":[{
+              "id":"9b000000-0000-4000-8000-00000000001b",
+              "name":"O2",
+              "priceDeltaTwd":0
+            }]
+          }]
+        }
+      ]
+    }]'::jsonb
+  ),
+  '22023:duplicate menu entity ids',
+  'a payload cannot repeat an option-group id across items'
+);
+select is(
+  pg_temp.try_duplicate_draft(
+    '[{
+      "id":"9d000000-0000-4000-8000-00000000001d",
+      "name":"A",
+      "items":[{
+        "id":"9e000000-0000-4000-8000-00000000001e",
+        "name":"A1",
+        "description":null,
+        "basePriceTwd":1,
+        "optionGroups":[
+          {
+            "id":"9f000000-0000-4000-8000-00000000001f",
+            "name":"G1",
+            "minSelect":0,
+            "maxSelect":1,
+            "options":[{
+              "id":"9c000000-0000-4000-8000-00000000001c",
+              "name":"O1",
+              "priceDeltaTwd":0
+            }]
+          },
+          {
+            "id":"a0000000-0000-4000-8000-000000000020",
+            "name":"G2",
+            "minSelect":0,
+            "maxSelect":1,
+            "options":[{
+              "id":"9c000000-0000-4000-8000-00000000001c",
+              "name":"O2",
+              "priceDeltaTwd":0
+            }]
+          }
+        ]
+      }]
+    }]'::jsonb
+  ),
+  '22023:duplicate menu entity ids',
+  'a payload cannot repeat an option id across groups'
+);
+select ok(
+  (
+    select menu_version = 2
+    from public.rooms
+    where id = '83000000-0000-4000-8000-000000000003'
+  )
+  and (
+    select count(*) = 1 and min(name) = '飲料'
+    from public.categories
+    where room_id = '83000000-0000-4000-8000-000000000003'
+  )
+  and (
+    select count(*) = 1 and min(name) = '白開水'
+    from public.menu_items
+    where room_id = '83000000-0000-4000-8000-000000000003'
+  )
+  and (
+    select count(*) = 1 and min(name) = '杯型'
+    from public.option_groups
+    where room_id = '83000000-0000-4000-8000-000000000003'
+  )
+  and (
+    select count(*) = 1 and min(name) = '一般杯'
+    from public.menu_options
+    where room_id = '83000000-0000-4000-8000-000000000003'
+  ),
+  'all duplicate-id attempts roll back before changing canonical rows or menu version'
 );
 
 create function pg_temp.reject_second_category()
@@ -546,12 +722,25 @@ reset role;
 
 -- Commit a separate fixture so two dblink sessions can exercise the row lock.
 insert into public.rooms (id, host_user_id, code, status)
-values (
-  '8c000000-0000-4000-8000-00000000000c',
-  '81000000-0000-4000-8000-000000000001',
-  'D7RACE',
-  'reviewing'
-);
+values
+  (
+    '8c000000-0000-4000-8000-00000000000c',
+    '81000000-0000-4000-8000-000000000001',
+    'D7RACE',
+    'reviewing'
+  ),
+  (
+    'b1000000-0000-4000-8000-000000000021',
+    '81000000-0000-4000-8000-000000000001',
+    'D7RCA2',
+    'reviewing'
+  ),
+  (
+    'b2000000-0000-4000-8000-000000000022',
+    '82000000-0000-4000-8000-000000000002',
+    'D7RCB2',
+    'reviewing'
+  );
 insert into public.categories (id, room_id, name, position)
 values (
   '8d000000-0000-4000-8000-00000000000d',
@@ -591,8 +780,189 @@ end;
 $$;
 revoke all on function public.d7_test_publish_once() from public;
 grant execute on function public.d7_test_publish_once() to service_role;
+create function public.d7_test_save_shared_ids(
+  p_room_id uuid,
+  p_host_user_id uuid,
+  p_label text
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.save_menu_draft(
+    p_room_id,
+    p_host_user_id,
+    1,
+    jsonb_build_array(jsonb_build_object(
+      'id', 'b3000000-0000-4000-8000-000000000023',
+      'name', p_label,
+      'items', jsonb_build_array(jsonb_build_object(
+        'id', 'b4000000-0000-4000-8000-000000000024',
+        'name', p_label || ' item',
+        'description', null,
+        'basePriceTwd', 1,
+        'optionGroups', jsonb_build_array(jsonb_build_object(
+          'id', 'b5000000-0000-4000-8000-000000000025',
+          'name', p_label || ' group',
+          'minSelect', 0,
+          'maxSelect', 1,
+          'options', jsonb_build_array(jsonb_build_object(
+            'id', 'b6000000-0000-4000-8000-000000000026',
+            'name', p_label || ' option',
+            'priceDeltaTwd', 0
+          ))
+        ))
+      ))
+    )),
+    '[]'::jsonb
+  );
+  perform pg_catalog.pg_sleep(1);
+  return 'saved';
+exception when others then
+  return sqlstate || ':' || sqlerrm;
+end;
+$$;
+revoke all on function public.d7_test_save_shared_ids(uuid, uuid, text)
+from public;
+grant execute on function public.d7_test_save_shared_ids(uuid, uuid, text)
+to service_role;
 commit;
 
+select extensions.dblink_connect(
+  'd7_publish_a',
+  format(
+    'host=%s port=%s dbname=%I user=postgres password=postgres',
+    inet_server_addr(),
+    inet_server_port(),
+    current_database()
+  )
+);
+select extensions.dblink_connect(
+  'd7_publish_b',
+  format(
+    'host=%s port=%s dbname=%I user=postgres password=postgres',
+    inet_server_addr(),
+    inet_server_port(),
+    current_database()
+  )
+);
+select extensions.dblink_exec('d7_publish_a', 'set role service_role');
+select extensions.dblink_exec('d7_publish_b', 'set role service_role');
+select extensions.dblink_send_query(
+  'd7_publish_a',
+  $$
+    select public.d7_test_save_shared_ids(
+      'b1000000-0000-4000-8000-000000000021',
+      '81000000-0000-4000-8000-000000000001',
+      'A'
+    )
+  $$
+);
+select extensions.dblink_send_query(
+  'd7_publish_b',
+  $$
+    select public.d7_test_save_shared_ids(
+      'b2000000-0000-4000-8000-000000000022',
+      '82000000-0000-4000-8000-000000000002',
+      'B'
+    )
+  $$
+);
+create temp table concurrent_save_results (result text);
+insert into concurrent_save_results
+select result
+from extensions.dblink_get_result('d7_publish_a') as response(result text);
+insert into concurrent_save_results
+select result
+from extensions.dblink_get_result('d7_publish_b') as response(result text);
+select extensions.dblink_disconnect('d7_publish_a');
+select extensions.dblink_disconnect('d7_publish_b');
+select ok(
+  (select count(*) = 1 from concurrent_save_results where result = 'saved')
+  and (
+    select count(*) = 1
+    from concurrent_save_results
+    where result = '22023:menu entity id ownership conflict'
+  ),
+  'concurrent first saves with shared ids allow exactly one owning room'
+);
+select ok(
+  (
+    select count(*) = 1
+    from public.categories
+    where id = 'b3000000-0000-4000-8000-000000000023'
+  )
+  and (
+    select count(*) = 1
+    from public.menu_items
+    where id = 'b4000000-0000-4000-8000-000000000024'
+  )
+  and (
+    select count(*) = 1
+    from public.option_groups
+    where id = 'b5000000-0000-4000-8000-000000000025'
+  )
+  and (
+    select count(*) = 1
+    from public.menu_options
+    where id = 'b6000000-0000-4000-8000-000000000026'
+  )
+  and (
+    select count(distinct room_id) = 1
+    from (
+      select room_id from public.categories
+      where id = 'b3000000-0000-4000-8000-000000000023'
+      union all
+      select room_id from public.menu_items
+      where id = 'b4000000-0000-4000-8000-000000000024'
+      union all
+      select room_id from public.option_groups
+      where id = 'b5000000-0000-4000-8000-000000000025'
+      union all
+      select room_id from public.menu_options
+      where id = 'b6000000-0000-4000-8000-000000000026'
+    ) as owned_rows
+  )
+  and exists (
+    select 1
+    from public.categories as category
+    join public.menu_items as item
+      on item.id = 'b4000000-0000-4000-8000-000000000024'
+    join public.option_groups as option_group
+      on option_group.id = 'b5000000-0000-4000-8000-000000000025'
+    join public.menu_options as menu_option
+      on menu_option.id = 'b6000000-0000-4000-8000-000000000026'
+    where category.id = 'b3000000-0000-4000-8000-000000000023'
+      and (
+        (
+          category.room_id = 'b1000000-0000-4000-8000-000000000021'
+          and category.name = 'A'
+          and item.name = 'A item'
+          and option_group.name = 'A group'
+          and menu_option.name = 'A option'
+        )
+        or (
+          category.room_id = 'b2000000-0000-4000-8000-000000000022'
+          and category.name = 'B'
+          and item.name = 'B item'
+          and option_group.name = 'B group'
+          and menu_option.name = 'B option'
+        )
+      )
+  )
+  and (
+    select count(*) filter (where menu_version = 2) = 1
+      and count(*) filter (where menu_version = 1) = 1
+    from public.rooms
+    where id in (
+      'b1000000-0000-4000-8000-000000000021',
+      'b2000000-0000-4000-8000-000000000022'
+    )
+  ),
+  'the losing concurrent save cannot move, rewrite, or version another room data'
+);
 select extensions.dblink_connect(
   'd7_publish_a',
   format(
@@ -642,6 +1012,7 @@ select results_eq(
 
 begin;
 drop function public.d7_test_publish_once();
+drop function public.d7_test_save_shared_ids(uuid, uuid, text);
 delete from auth.users
 where id in (
   '81000000-0000-4000-8000-000000000001',

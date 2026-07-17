@@ -218,7 +218,8 @@ begin
     if exists (
       select 1 from public.categories where id = parsed_id and room_id <> p_room_id
     ) then
-      raise exception using errcode = '22023', message = 'cross-room menu id';
+      raise exception using
+        errcode = '22023', message = 'menu entity id ownership conflict';
     end if;
 
     for item_record in
@@ -247,7 +248,8 @@ begin
       if exists (
         select 1 from public.menu_items where id = parsed_id and room_id <> p_room_id
       ) then
-        raise exception using errcode = '22023', message = 'cross-room menu id';
+        raise exception using
+          errcode = '22023', message = 'menu entity id ownership conflict';
       end if;
 
       for group_record in
@@ -280,7 +282,8 @@ begin
           select 1 from public.option_groups
           where id = parsed_id and room_id <> p_room_id
         ) then
-          raise exception using errcode = '22023', message = 'cross-room menu id';
+          raise exception using
+            errcode = '22023', message = 'menu entity id ownership conflict';
         end if;
 
         for option_record in
@@ -304,7 +307,8 @@ begin
             select 1 from public.menu_options
             where id = parsed_id and room_id <> p_room_id
           ) then
-            raise exception using errcode = '22023', message = 'cross-room menu id';
+            raise exception using
+              errcode = '22023', message = 'menu entity id ownership conflict';
           end if;
         end loop;
       end loop;
@@ -319,6 +323,29 @@ begin
       raise exception using errcode = '22023', message = 'possible duplicate menu item';
     end if;
   end loop;
+
+  if (
+    select count(*) <> count(distinct category.value->>'id')
+    from jsonb_array_elements(p_categories) as category(value)
+  ) or (
+    select count(*) <> count(distinct item.value->>'id')
+    from jsonb_array_elements(jsonb_path_query_array(
+      p_categories, '$[*].items[*]'
+    )) as item(value)
+  ) or (
+    select count(*) <> count(distinct option_group.value->>'id')
+    from jsonb_array_elements(jsonb_path_query_array(
+      p_categories, '$[*].items[*].optionGroups[*]'
+    )) as option_group(value)
+  ) or (
+    select count(*) <> count(distinct menu_option.value->>'id')
+    from jsonb_array_elements(jsonb_path_query_array(
+      p_categories, '$[*].items[*].optionGroups[*].options[*]'
+    )) as menu_option(value)
+  ) then
+    raise exception using
+      errcode = '22023', message = 'duplicate menu entity ids';
+  end if;
 
   for item_record in
     select value from jsonb_array_elements(p_resolved_warnings) as resolution(value)
@@ -363,6 +390,7 @@ declare
   item_id uuid;
   group_id uuid;
   staging_offset integer;
+  affected_rows bigint;
 begin
   select * into target_room
   from public.rooms
@@ -436,14 +464,22 @@ begin
     order by ordinality
   loop
     category_id := (category_record.value->>'id')::uuid;
-    insert into public.categories (id, room_id, name, position)
+    insert into public.categories as target_category (
+      id, room_id, name, position
+    )
     values (
       category_id, p_room_id, category_record.value->>'name',
       category_record.ordinality - 1
     )
     on conflict (id) do update
     set name = excluded.name,
-        position = excluded.position;
+        position = excluded.position
+    where target_category.room_id = p_room_id;
+    get diagnostics affected_rows = row_count;
+    if affected_rows <> 1 then
+      raise exception using
+        errcode = '22023', message = 'menu entity id ownership conflict';
+    end if;
 
     for item_record in
       select value, ordinality
@@ -452,7 +488,7 @@ begin
       order by ordinality
     loop
       item_id := (item_record.value->>'id')::uuid;
-      insert into public.menu_items (
+      insert into public.menu_items as target_item (
         id, room_id, category_id, name, description, base_price_twd, position
       )
       values (
@@ -472,7 +508,13 @@ begin
           name = excluded.name,
           description = excluded.description,
           base_price_twd = excluded.base_price_twd,
-          position = excluded.position;
+          position = excluded.position
+      where target_item.room_id = p_room_id;
+      get diagnostics affected_rows = row_count;
+      if affected_rows <> 1 then
+        raise exception using
+          errcode = '22023', message = 'menu entity id ownership conflict';
+      end if;
 
       for group_record in
         select value, ordinality
@@ -481,7 +523,7 @@ begin
         order by ordinality
       loop
         group_id := (group_record.value->>'id')::uuid;
-        insert into public.option_groups (
+        insert into public.option_groups as target_group (
           id, room_id, menu_item_id, name, min_select, max_select, position
         )
         values (
@@ -498,7 +540,13 @@ begin
             name = excluded.name,
             min_select = excluded.min_select,
             max_select = excluded.max_select,
-            position = excluded.position;
+            position = excluded.position
+        where target_group.room_id = p_room_id;
+        get diagnostics affected_rows = row_count;
+        if affected_rows <> 1 then
+          raise exception using
+            errcode = '22023', message = 'menu entity id ownership conflict';
+        end if;
 
         for option_record in
           select value, ordinality
@@ -506,7 +554,7 @@ begin
             with ordinality as menu_option(value, ordinality)
           order by ordinality
         loop
-          insert into public.menu_options (
+          insert into public.menu_options as target_option (
             id, room_id, option_group_id, name, price_delta_twd, position
           )
           values (
@@ -521,7 +569,13 @@ begin
           set option_group_id = excluded.option_group_id,
               name = excluded.name,
               price_delta_twd = excluded.price_delta_twd,
-              position = excluded.position;
+              position = excluded.position
+          where target_option.room_id = p_room_id;
+          get diagnostics affected_rows = row_count;
+          if affected_rows <> 1 then
+            raise exception using
+              errcode = '22023', message = 'menu entity id ownership conflict';
+          end if;
         end loop;
       end loop;
     end loop;

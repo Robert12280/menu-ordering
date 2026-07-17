@@ -315,7 +315,7 @@ describe("MenuReviewEditor", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("已發布");
     await user.click(
-      screen.getByRole("button", { name: "重新產生邀請連結" }),
+      await screen.findByRole("button", { name: "重新產生邀請連結" }),
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -325,6 +325,118 @@ describe("MenuReviewEditor", () => {
     expect(
       (await screen.findByLabelText("邀請連結") as HTMLInputElement).value,
     ).toContain("fedcba9876543210");
+    expect(window.sessionStorage.getItem(`room:${ROOM_ID}:invite-token`)).toBe(
+      "fedcba9876543210fedcba9876543210",
+    );
+  });
+
+  it("recovers a valid room-scoped session token without rotating it", async () => {
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    expect(
+      (await screen.findByLabelText("邀請連結") as HTMLInputElement).value,
+    ).toContain("0123456789abcdef0123456789abcdef");
+    expect(
+      await screen.findByRole("img", { name: "房間邀請 QR Code" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "重新產生邀請連結" }),
+    ).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a recovered invite link visible when QR rendering fails", async () => {
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    qrToString.mockRejectedValueOnce(new Error("qr unavailable"));
+
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    expect(
+      (await screen.findByLabelText("邀請連結") as HTMLInputElement).value,
+    ).toContain("0123456789abcdef0123456789abcdef");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "已發布，但 QR Code 產生失敗",
+    );
+    expect(
+      screen.queryByRole("button", { name: "重新產生邀請連結" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("never recovers an invalid token or a token scoped to another room", async () => {
+    const otherRoomId = "20000000-0000-4000-8000-000000000002";
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "not-a-raw-token",
+    );
+    window.sessionStorage.setItem(
+      `room:${otherRoomId}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    expect(
+      await screen.findByRole("button", { name: "重新產生邀請連結" }),
+    ).toBeVisible();
+    expect(getItem).toHaveBeenCalledWith(`room:${ROOM_ID}:invite-token`);
+    expect(screen.queryByLabelText("邀請連結")).not.toBeInTheDocument();
+    expect(qrToString).not.toHaveBeenCalled();
+  });
+
+  it("drops a recovered token when the editor switches rooms", async () => {
+    const otherRoomId = "20000000-0000-4000-8000-000000000002";
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    const view = render(
+      <MenuReviewEditor
+        roomId={ROOM_ID}
+        initialDraft={initialDraft()}
+        imageUrls={[]}
+        initiallyPublished
+      />,
+    );
+    expect(await screen.findByLabelText("邀請連結")).toBeVisible();
+
+    view.rerender(
+      <MenuReviewEditor
+        roomId={otherRoomId}
+        initialDraft={initialDraft()}
+        imageUrls={[]}
+        initiallyPublished
+      />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "重新產生邀請連結" }),
+    ).toBeVisible();
+    expect(screen.queryByLabelText("邀請連結")).not.toBeInTheDocument();
+  });
+
+  it("offers rotation when room-scoped session storage cannot be read", async () => {
+    const getItem = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("storage unavailable");
+      });
+
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    expect(
+      await screen.findByRole("button", { name: "重新產生邀請連結" }),
+    ).toBeVisible();
+    expect(getItem).toHaveBeenCalledWith(`room:${ROOM_ID}:invite-token`);
+    expect(screen.queryByLabelText("邀請連結")).not.toBeInTheDocument();
   });
 
   it("connects blank core-field errors to accessible descriptions", async () => {

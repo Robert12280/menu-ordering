@@ -52,7 +52,7 @@ describe("ReviewPage", () => {
     render(await ReviewPage({ params: Promise.resolve({ roomId: ROOM_ID }) }));
 
     expect(
-      screen.getByRole("button", { name: "重新產生邀請連結" }),
+      await screen.findByRole("button", { name: "重新產生邀請連結" }),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
   });
