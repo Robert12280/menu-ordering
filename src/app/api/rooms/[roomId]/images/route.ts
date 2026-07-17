@@ -105,7 +105,16 @@ async function abortPreparedUpload(
   const cleanup = await serviceSupabase.storage
     .from("menu-images")
     .remove([storagePath]);
-  return { aborted: true, error: cleanup.error };
+  const cleanupError = cleanup.error;
+  if (
+    cleanupError &&
+    cleanupError.status !== 404 &&
+    cleanupError.statusCode !== "not_found" &&
+    !cleanupError.message.toLowerCase().includes("not found")
+  ) {
+    return { aborted: true, error: cleanupError };
+  }
+  return { aborted: true, error: null };
 }
 
 export async function POST(request: Request, context: RouteContext) {

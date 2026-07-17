@@ -1,6 +1,6 @@
 begin;
 
-select plan(9);
+select plan(14);
 
 insert into auth.users (id)
 values
@@ -43,6 +43,23 @@ values (
   current_setting('test.dml_room_id')::uuid,
   '83000000-0000-4000-8000-000000000003'
 );
+insert into public.menu_image_upload_reservations (
+  image_id, room_id, host_user_id, storage_path, state
+)
+values (
+  '83000000-0000-4000-8000-000000000003',
+  current_setting('test.dml_room_id')::uuid,
+  '81000000-0000-4000-8000-000000000001',
+  current_setting('test.dml_room_id')
+    || '/83000000-0000-4000-8000-000000000003',
+  'confirmed'
+);
+insert into storage.objects (bucket_id, name)
+values (
+  'menu-images',
+  current_setting('test.dml_room_id')
+    || '/83000000-0000-4000-8000-000000000003'
+);
 
 select ok(
   has_table_privilege('authenticated', 'public.menu_images', 'select')
@@ -68,6 +85,25 @@ select ok(
   'authenticated keeps SELECT but has no direct image or job DML grants'
 );
 
+select ok(
+  (
+    select count(*) = 1
+      and bool_and(
+        policyname = 'host_select_menu_image_objects'
+        and cmd = 'SELECT'
+        and with_check is null
+      )
+    from pg_catalog.pg_policies
+    where schemaname = 'storage'
+      and tablename = 'objects'
+      and policyname in (
+        'host_manage_menu_image_objects',
+        'host_select_menu_image_objects'
+      )
+  ),
+  'authenticated object policy is ownership-scoped SELECT only'
+);
+
 set local role authenticated;
 select set_config(
   'request.jwt.claim.sub',
@@ -87,6 +123,18 @@ select ok(
     where room_id = current_setting('test.dml_room_id')::uuid
   ),
   'host SELECT ownership RLS remains available'
+);
+
+select is(
+  (
+    select count(*)
+    from storage.objects
+    where bucket_id = 'menu-images'
+      and name = current_setting('test.dml_room_id')
+        || '/83000000-0000-4000-8000-000000000003'
+  ),
+  1::bigint,
+  'host can select its confirmed canonical object'
 );
 
 select throws_ok(
@@ -174,6 +222,40 @@ select throws_ok(
   'host cannot directly delete menu images'
 );
 
+select results_eq(
+  format(
+    $sql$
+      with updated as (
+        update storage.objects
+        set metadata = '{}'::jsonb
+        where bucket_id = 'menu-images'
+          and name = %L
+        returning 1
+      )
+      select count(*) from updated
+    $sql$,
+    current_setting('test.dml_room_id')
+      || '/83000000-0000-4000-8000-000000000003'
+  ),
+  $$ values (0::bigint) $$,
+  'host cannot update a confirmed canonical object'
+);
+
+select throws_ok(
+  format(
+    $sql$
+      delete from storage.objects
+      where bucket_id = 'menu-images'
+        and name = %L
+    $sql$,
+    current_setting('test.dml_room_id')
+      || '/83000000-0000-4000-8000-000000000003'
+  ),
+  '42501',
+  'Direct deletion from storage tables is not allowed. Use the Storage API instead.',
+  'host cannot delete a confirmed canonical object'
+);
+
 select set_config(
   'request.jwt.claim.sub',
   '82000000-0000-4000-8000-000000000002',
@@ -191,6 +273,18 @@ select ok(
     where room_id = current_setting('test.dml_room_id')::uuid
   ),
   'cross-room SELECT remains hidden by ownership RLS'
+);
+
+select is(
+  (
+    select count(*)
+    from storage.objects
+    where bucket_id = 'menu-images'
+      and name = current_setting('test.dml_room_id')
+        || '/83000000-0000-4000-8000-000000000003'
+  ),
+  0::bigint,
+  'wrong host cannot select the confirmed canonical object'
 );
 
 select * from finish();

@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists dblink with schema extensions;
 
-select plan(38);
+select plan(42);
 
 select has_function(
   'public',
@@ -60,6 +60,19 @@ select ok(
     where oid = 'public.menu_image_upload_reservations'::regclass
   ),
   'upload reservations have row-level security enabled'
+);
+
+select ok(
+  (
+    select pg_get_expr(pg_index.indpred, pg_index.indrelid)
+      like '%prepared%'
+      and pg_get_expr(pg_index.indpred, pg_index.indrelid)
+        like '%aborted%'
+    from pg_index
+    join pg_class on pg_class.oid = pg_index.indexrelid
+    where pg_class.relname = 'menu_image_upload_reservations_expiry_idx'
+  ),
+  'reservation expiry index covers prepared and aborted cleanup states'
 );
 
 select has_function(
@@ -412,6 +425,42 @@ select is(
   ),
   true,
   'abort atomically transitions a prepared reservation to aborted'
+);
+
+select is(
+  public.abort_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '54000000-0000-4000-8000-000000000004'::uuid
+  ),
+  true,
+  'an aborted reservation remains eligible for idempotent cleanup retry'
+);
+
+select is(
+  public.abort_menu_image_upload(
+    current_setting('test.upload_room_id')::uuid,
+    '11000000-0000-4000-8000-000000000001'::uuid,
+    '57000000-0000-4000-8000-000000000007'::uuid
+  ),
+  false,
+  'abort refuses cleanup when no reservation exists'
+);
+
+select throws_ok(
+  format(
+    $sql$
+      select public.abort_menu_image_upload(
+        %L::uuid,
+        '22000000-0000-4000-8000-000000000002'::uuid,
+        '54000000-0000-4000-8000-000000000004'::uuid
+      )
+    $sql$,
+    current_setting('test.upload_room_id')
+  ),
+  '42501',
+  'upload reservation not owned by host',
+  'abort refuses cleanup for a wrong host identity'
 );
 
 select throws_ok(

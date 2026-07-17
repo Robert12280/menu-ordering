@@ -16,7 +16,7 @@ create table public.menu_image_upload_reservations (
 
 create index menu_image_upload_reservations_expiry_idx
 on public.menu_image_upload_reservations (expires_at)
-where state = 'prepared';
+where state in ('prepared', 'aborted');
 
 alter table public.menu_image_upload_reservations enable row level security;
 
@@ -27,6 +27,25 @@ on public.menu_image_upload_reservations to service_role;
 
 revoke insert, update, delete on public.menu_images from authenticated;
 revoke insert, update, delete on public.recognition_jobs from authenticated;
+
+drop policy host_manage_menu_image_objects on storage.objects;
+
+create policy host_select_menu_image_objects
+on storage.objects
+for select
+to authenticated
+using (
+  bucket_id = 'menu-images'
+  and exists (
+    select 1
+    from public.menu_images
+    join public.rooms on rooms.id = menu_images.room_id
+    where name = menu_images.storage_path
+      and menu_images.room_id::text = (storage.foldername(name))[1]
+      and menu_images.id::text = storage.filename(name)
+      and rooms.host_user_id = (select auth.uid())
+  )
+);
 
 create function public.prepare_menu_image_upload(
   p_room_id uuid,
@@ -148,13 +167,15 @@ begin
       message = 'upload reservation not owned by host';
   end if;
 
-  if reservation.state <> 'prepared' then
+  if reservation.state = 'confirmed' then
     return false;
   end if;
 
-  update public.menu_image_upload_reservations
-  set state = 'aborted'
-  where menu_image_upload_reservations.image_id = p_image_id;
+  if reservation.state = 'prepared' then
+    update public.menu_image_upload_reservations
+    set state = 'aborted'
+    where menu_image_upload_reservations.image_id = p_image_id;
+  end if;
 
   return true;
 end;

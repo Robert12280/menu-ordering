@@ -161,23 +161,23 @@ values (
     || '/50000000-0000-0000-0000-000000000005',
   0
 );
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  '10000000-0000-0000-0000-000000000001',
-  true
-);
 insert into storage.objects (bucket_id, name)
 values (
   'menu-images',
   current_setting('test.host_room_id')
     || '/50000000-0000-0000-0000-000000000005'
 );
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '10000000-0000-0000-0000-000000000001',
+  true
+);
 select ok(
   (select count(*) = 2 from public.rooms)
     and (select count(*) = 1 from public.menu_items)
     and (select count(*) = 1 from storage.objects where bucket_id = 'menu-images'),
-  'host can create and read its room and menu, then upload a private image'
+  'host can create and read its room and menu plus the private image fixture'
 );
 select throws_ok(
   format(
@@ -235,16 +235,16 @@ select ok(
   (
     select count(*) = 1
       and bool_and(
-        cmd = 'ALL'
+        cmd = 'SELECT'
         and qual ~ 'name = menu_images\.storage_path'
-        and with_check ~ 'name = menu_images\.storage_path'
+        and with_check is null
       )
     from pg_catalog.pg_policies
     where schemaname = 'storage'
       and tablename = 'objects'
-      and policyname = 'host_manage_menu_image_objects'
+      and policyname = 'host_select_menu_image_objects'
   ),
-  'one FOR ALL storage policy uses the canonical path for USING and WITH CHECK'
+  'one SELECT-only storage policy uses canonical path ownership'
 );
 reset role;
 

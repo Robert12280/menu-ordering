@@ -433,4 +433,54 @@ describe("POST /api/rooms/:roomId/images", () => {
     await expect(response.json()).resolves.toEqual({ aborted: false });
     expect(remove).not.toHaveBeenCalled();
   });
+
+  it("retries Storage cleanup on a second abort after the first remove fails", async () => {
+    serviceRpc.mockResolvedValue({ data: true, error: null });
+    remove
+      .mockResolvedValueOnce({
+        data: null,
+        error: {
+          name: "StorageApiError",
+          message: "Storage unavailable",
+          status: 503,
+          statusCode: "service_unavailable",
+        },
+      })
+      .mockResolvedValueOnce({ data: [], error: null });
+
+    const firstResponse = await POST(
+      request({ action: "abort", imageId: IMAGE_ID }),
+      context(),
+    );
+    const retryResponse = await POST(
+      request({ action: "abort", imageId: IMAGE_ID }),
+      context(),
+    );
+
+    expect(firstResponse.status).toBe(500);
+    expect(retryResponse.status).toBe(200);
+    await expect(retryResponse.json()).resolves.toEqual({ aborted: true });
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats removal of an already-missing object as successful cleanup", async () => {
+    remove.mockResolvedValue({
+      data: null,
+      error: {
+        name: "StorageApiError",
+        message: "Object not found",
+        status: 404,
+        statusCode: "not_found",
+      },
+    });
+
+    const response = await POST(
+      request({ action: "abort", imageId: IMAGE_ID }),
+      context(),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ aborted: true });
+    expect(remove).toHaveBeenCalledWith([`${ROOM_ID}/${IMAGE_ID}`]);
+  });
 });
