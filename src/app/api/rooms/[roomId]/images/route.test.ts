@@ -24,6 +24,16 @@ const IMAGE_ID = "20000000-0000-4000-8000-000000000002";
 const JOB_ID = "30000000-0000-4000-8000-000000000003";
 const HOST_ID = "40000000-0000-4000-8000-000000000004";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function request(body: unknown) {
   return new Request(`http://localhost/api/rooms/${ROOM_ID}/images`, {
     method: "POST",
@@ -196,6 +206,76 @@ describe("POST /api/rooms/:roomId/images", () => {
       status: "queued",
     });
   });
+
+  it.each([
+    ["resolve", null],
+    ["reject", new Error("worker unavailable")],
+    ["timeout", new DOMException("worker timed out", "TimeoutError")],
+  ] as const)(
+    "waits for the post-commit wake to %s before returning 201",
+    async (_settlement, wakeError) => {
+      const commit = deferred<{
+        data: Array<{
+          image_id: string;
+          job_id: string;
+          position: number;
+          status: "queued";
+        }>;
+        error: null;
+      }>();
+      const wake = deferred<void>();
+      serviceRpc.mockImplementation((functionName: string) => {
+        if (functionName === "create_menu_image_upload") {
+          return commit.promise;
+        }
+        return Promise.resolve({ data: true, error: null });
+      });
+      enqueueRecognition.mockReturnValue(wake.promise);
+
+      let responseSettled = false;
+      const responsePromise = POST(request(confirmBody), context()).then(
+        (response) => {
+          responseSettled = true;
+          return response;
+        },
+      );
+
+      await vi.waitFor(() =>
+        expect(serviceRpc).toHaveBeenCalledWith(
+          "create_menu_image_upload",
+          expect.anything(),
+        ),
+      );
+      expect(enqueueRecognition).not.toHaveBeenCalled();
+
+      commit.resolve({
+        data: [
+          {
+            image_id: IMAGE_ID,
+            job_id: JOB_ID,
+            position: 0,
+            status: "queued",
+          },
+        ],
+        error: null,
+      });
+      await vi.waitFor(() =>
+        expect(enqueueRecognition).toHaveBeenCalledWith(JOB_ID),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(responseSettled).toBe(false);
+
+      if (wakeError) {
+        wake.reject(wakeError);
+      } else {
+        wake.resolve();
+      }
+
+      const response = await responsePromise;
+      expect(response.status).toBe(201);
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps a committed confirmation successful when the best-effort wake fails", async () => {
     enqueueRecognition.mockRejectedValue(new Error("worker unavailable"));

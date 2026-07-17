@@ -339,7 +339,7 @@ export async function POST(request: Request, context: RouteContext) {
       return errorResponse("image_confirmation_failed", 500);
     }
 
-    void enqueueRecognition(row.job_id).catch(() => undefined);
+    await enqueueRecognition(row.job_id).catch(() => undefined);
 
     return NextResponse.json(
       {
