@@ -1,6 +1,6 @@
 begin;
 
-select plan(35);
+select plan(36);
 
 select has_table('public', 'rooms', 'rooms exists');
 select has_table('public', 'menu_items', 'menu_items exists');
@@ -124,6 +124,7 @@ select lives_ok(
   ),
   'host can still update room activity time'
 );
+reset role;
 insert into public.categories (id, room_id, name, position)
 values (
   '30000000-0000-0000-0000-000000000003',
@@ -317,8 +318,8 @@ select throws_ok(
     current_setting('test.host_room_id')
   ),
   '42501',
-  'room not found or not owned by caller',
-  'another user cannot publish a host room'
+  'permission denied for function publish_room',
+  'another user cannot call the closed legacy publish function'
 );
 reset role;
 
@@ -328,9 +329,29 @@ select set_config(
   '10000000-0000-0000-0000-000000000001',
   true
 );
+select throws_ok(
+  format(
+    'select public.publish_room(%L::uuid)',
+    current_setting('test.host_room_id')
+  ),
+  '42501',
+  'permission denied for function publish_room',
+  'host cannot bypass versioned publication through the legacy function'
+);
+reset role;
 select set_config(
   'test.invite_token',
-  public.publish_room(current_setting('test.host_room_id')::uuid),
+  public.publish_menu_snapshot(
+    current_setting('test.host_room_id')::uuid,
+    '10000000-0000-0000-0000-000000000001'::uuid,
+    1
+  )->>'inviteToken',
+  true
+);
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '10000000-0000-0000-0000-000000000001',
   true
 );
 select ok(
@@ -348,16 +369,22 @@ select ok(
   ),
   'publish stores only the token hash'
 );
+reset role;
 select throws_ok(
   format(
-    'select public.publish_room(%L::uuid)',
+    $sql$
+      select public.publish_menu_snapshot(
+        %L::uuid,
+        '10000000-0000-0000-0000-000000000001'::uuid,
+        1
+      )
+    $sql$,
     current_setting('test.host_room_id')
   ),
   '22023',
   'room must be reviewing before publication',
   'the raw publish token cannot be requested twice'
 );
-reset role;
 
 set local role authenticated;
 select set_config(

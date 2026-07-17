@@ -33,6 +33,7 @@ export interface MenuCategory {
 }
 
 export interface MenuSnapshot {
+  schemaVersion: 1;
   roomId: string;
   version: number;
   status: RoomStatus;

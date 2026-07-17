@@ -323,6 +323,7 @@ export type Database = {
           lease_expires_at: string | null
           processing_token: string | null
           raw_result: Json | null
+          resolved_warning_indexes: number[]
           room_id: string
           status: string
           updated_at: string
@@ -338,6 +339,7 @@ export type Database = {
           lease_expires_at?: string | null
           processing_token?: string | null
           raw_result?: Json | null
+          resolved_warning_indexes?: number[]
           room_id: string
           status?: string
           updated_at?: string
@@ -353,6 +355,7 @@ export type Database = {
           lease_expires_at?: string | null
           processing_token?: string | null
           raw_result?: Json | null
+          resolved_warning_indexes?: number[]
           room_id?: string
           status?: string
           updated_at?: string
@@ -496,6 +499,8 @@ export type Database = {
           status: string
         }[]
       }
+      menu_draft_document: { Args: { p_room_id: string }; Returns: Json }
+      menu_snapshot_document: { Args: { p_room_id: string }; Returns: Json }
       prepare_menu_image_upload: {
         Args: {
           p_host_user_id: string
@@ -505,6 +510,14 @@ export type Database = {
         Returns: string
       }
       publish_room: { Args: { p_room_id: string }; Returns: string }
+      publish_menu_snapshot: {
+        Args: {
+          p_expected_version: number
+          p_host_user_id: string
+          p_room_id: string
+        }
+        Returns: Json
+      }
       read_recognition_queue: {
         Args: never
         Returns: {
@@ -517,6 +530,16 @@ export type Database = {
         Returns: undefined
       }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }
+      save_menu_draft: {
+        Args: {
+          p_categories: Json
+          p_expected_version: number
+          p_host_user_id: string
+          p_resolved_warnings: Json
+          p_room_id: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       room_status:

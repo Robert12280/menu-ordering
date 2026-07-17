@@ -62,3 +62,113 @@ a:focus-visible {
   outline: 3px solid #16697a;
   outline-offset: 3px;
 }
+
+.menu-review-editor {
+  display: grid;
+  gap: 1rem;
+}
+
+.menu-review-editor [role="tablist"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.menu-review-editor button,
+.menu-review-editor input {
+  min-height: 44px;
+  font: inherit;
+}
+
+.menu-review-editor button {
+  padding: 0.625rem 0.75rem;
+}
+
+.menu-review-editor [role="tab"][aria-selected="true"] {
+  border-color: #8a3b12;
+  color: #ffffff;
+  background: #8a3b12;
+}
+
+.menu-review-editor label {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.5rem;
+  font-weight: 650;
+}
+
+.menu-review-editor input:not([type="checkbox"]) {
+  width: 100%;
+  padding: 0.625rem;
+}
+
+.menu-review-editor input[type="checkbox"] {
+  width: 1.25rem;
+  min-height: 1.25rem;
+}
+
+.menu-review-editor fieldset,
+.menu-editor-categories > li {
+  padding: 1rem;
+  border: 1px solid #d6cfc1;
+  border-radius: 0.75rem;
+  background: #ffffff;
+}
+
+.menu-review-editor ol,
+.menu-review-editor ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 0.75rem;
+  list-style: none;
+}
+
+.menu-review-editor ol ol > li {
+  padding: 0.75rem;
+  border-inline-start: 3px solid #ead8c8;
+  background: #fffaf4;
+}
+
+.menu-review-editor [role="tabpanel"] > img,
+.menu-review-editor > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.75rem;
+}
+
+.menu-review-sticky-actions {
+  position: sticky;
+  z-index: 10;
+  bottom: 0;
+  display: grid;
+  padding: 0.75rem;
+  border: 1px solid #d6cfc1;
+  border-radius: 0.75rem 0.75rem 0 0;
+  gap: 0.5rem;
+  background: #fffdf8;
+  box-shadow: 0 -0.5rem 1.5rem rgb(31 41 51 / 12%);
+}
+
+.menu-review-sticky-actions [role="alert"] {
+  margin: 0;
+  color: #9b1c1c;
+  font-weight: 700;
+}
+
+@media (min-width: 48rem) {
+  .page-shell:has(.menu-review-editor) {
+    width: min(100% - 3rem, 900px);
+  }
+
+  .menu-review-sticky-actions {
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+  }
+
+  .menu-review-sticky-actions ul,
+  .menu-review-sticky-actions [role="alert"] {
+    grid-column: 1 / -1;
+  }
+}
