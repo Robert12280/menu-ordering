@@ -1,4 +1,8 @@
-import { APIConnectionTimeoutError, APIError } from "openai";
+import {
+  APIConnectionError,
+  APIConnectionTimeoutError,
+  APIError,
+} from "openai";
 import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses";
 import {
   assertRecognizedMenu,
@@ -12,9 +16,10 @@ Read this restaurant menu image. Return Traditional Chinese and English text as 
 Extract categories, items, integer TWD base prices, and structured option groups such as size,
 spice level, and add-ons. Preserve option price deltas. Do not invent missing content.
 Report missing prices, possible duplicates, and unclear option relationships in warnings.
-When an item has no printed price, set basePriceTwd to 0 and add a missing_price warning whose
-message includes its stable zero-based category/item path, such as categories[0].items[1].
-A basePriceTwd of 0 marks an unresolved missing price; it does not mean confirmed free.
+Only when the menu image does not print a price for an item, set basePriceTwd to 0 and add a
+missing_price warning whose message includes its stable zero-based category/item path, such as
+categories[0].items[1]. If the menu explicitly prints 0 or indicates that it is free, set
+basePriceTwd to 0 but do not add a missing_price warning solely because the value is 0.
 `.trim();
 
 function repairPrompt(invalidText: string): string {
@@ -56,6 +61,96 @@ export class RecognitionProviderError extends Error {
   }
 }
 
+const MAX_PROVIDER_CAUSE_DEPTH = 8;
+
+function isObjectLike(value: unknown): value is object {
+  return (
+    (typeof value === "object" && value !== null) ||
+    typeof value === "function"
+  );
+}
+
+function readCause(value: object): unknown {
+  try {
+    return "cause" in value
+      ? (value as { readonly cause?: unknown }).cause
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function classifyKnownProviderError(
+  error: unknown,
+): RecognitionProviderError | undefined {
+  try {
+    const seen = new WeakSet<object>();
+    let current: unknown = error;
+    let timeout: RecognitionProviderError | undefined;
+    let rateLimited: RecognitionProviderError | undefined;
+    let retryableUnavailable: RecognitionProviderError | undefined;
+    let terminalRejection: RecognitionProviderError | undefined;
+
+    for (let depth = 0; depth < MAX_PROVIDER_CAUSE_DEPTH; depth += 1) {
+      if (!isObjectLike(current) || seen.has(current)) {
+        break;
+      }
+      seen.add(current);
+
+      if (current instanceof RecognitionProviderError) {
+        return current;
+      }
+
+      if (current instanceof APIConnectionTimeoutError) {
+        timeout ??= new RecognitionProviderError(
+          "timeout",
+          true,
+          "OpenAI timed out while processing the menu.",
+        );
+      } else if (current instanceof APIError && current.status === 429) {
+        rateLimited ??= new RecognitionProviderError(
+          "rate_limited",
+          true,
+          "OpenAI rate-limited the menu recognition request.",
+        );
+      } else if (
+        current instanceof APIError &&
+        current.status !== undefined &&
+        current.status >= 500
+      ) {
+        retryableUnavailable ??= new RecognitionProviderError(
+          "provider_unavailable",
+          true,
+          "OpenAI is temporarily unavailable for menu recognition.",
+        );
+      } else if (current instanceof APIConnectionError) {
+        retryableUnavailable ??= new RecognitionProviderError(
+          "provider_unavailable",
+          true,
+          "OpenAI could not be reached for menu recognition.",
+        );
+      } else if (
+        current instanceof APIError &&
+        current.status !== undefined &&
+        current.status >= 400 &&
+        current.status < 500
+      ) {
+        terminalRejection ??= new RecognitionProviderError(
+          "provider_unavailable",
+          false,
+          "OpenAI rejected the menu recognition request.",
+        );
+      }
+
+      current = readCause(current);
+    }
+
+    return timeout ?? rateLimited ?? retryableUnavailable ?? terminalRejection;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseRecognizedMenu(outputText: string): RecognizedMenu {
   const recognizedMenu: unknown = JSON.parse(outputText);
   assertRecognizedMenu(recognizedMenu);
@@ -85,44 +180,16 @@ export class OpenAiVisionMenuExtractor implements VisionMenuExtractor {
     try {
       return await this.client.responses.create(request);
     } catch (error) {
-      if (error instanceof APIConnectionTimeoutError) {
-        throw new RecognitionProviderError(
-          "timeout",
-          true,
-          "OpenAI timed out while processing the menu.",
-        );
+      const providerError = classifyKnownProviderError(error);
+      if (providerError) {
+        throw providerError;
       }
 
-      if (error instanceof APIError && error.status === 429) {
-        throw new RecognitionProviderError(
-          "rate_limited",
-          true,
-          "OpenAI rate-limited the menu recognition request.",
-        );
-      }
-
-      if (error instanceof APIError && error.status && error.status >= 500) {
-        throw new RecognitionProviderError(
-          "provider_unavailable",
-          true,
-          "OpenAI is temporarily unavailable for menu recognition.",
-        );
-      }
-
-      if (
-        error instanceof APIError &&
-        error.status &&
-        error.status >= 400 &&
-        error.status < 500
-      ) {
-        throw new RecognitionProviderError(
-          "provider_unavailable",
-          false,
-          "OpenAI rejected the menu recognition request.",
-        );
-      }
-
-      throw error;
+      throw new RecognitionProviderError(
+        "provider_unavailable",
+        false,
+        "OpenAI could not complete the menu recognition request.",
+      );
     }
   }
 
