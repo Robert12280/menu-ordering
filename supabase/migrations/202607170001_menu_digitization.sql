@@ -1,5 +1,7 @@
 create extension if not exists pgcrypto with schema extensions;
 create extension if not exists pgmq;
+create extension if not exists pg_cron with schema pg_catalog;
+create extension if not exists pg_net with schema extensions;
 
 create type public.room_status as enum (
   'draft',
@@ -592,3 +594,503 @@ grant usage on schema pgmq to service_role;
 grant all on all tables in schema pgmq to service_role;
 grant all on all sequences in schema pgmq to service_role;
 grant execute on all functions in schema pgmq to service_role;
+
+create function public.replace_room_menu_draft(
+  p_room_id uuid,
+  p_merged_result jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  category_record record;
+  item_record record;
+  group_record record;
+  option_record record;
+  created_category_id uuid;
+  created_item_id uuid;
+  created_group_id uuid;
+begin
+  if p_merged_result is null
+    or p_merged_result->>'schemaVersion' <> '1'
+    or jsonb_typeof(p_merged_result->'categories') <> 'array'
+    or jsonb_typeof(p_merged_result->'warnings') <> 'array' then
+    raise exception using
+      errcode = '22023',
+      message = 'invalid merged recognition draft';
+  end if;
+
+  delete from public.categories where room_id = p_room_id;
+
+  for category_record in
+    select value, ordinality
+    from jsonb_array_elements(p_merged_result->'categories')
+      with ordinality as category(value, ordinality)
+    order by ordinality
+  loop
+    insert into public.categories (room_id, name, position)
+    values (
+      p_room_id,
+      category_record.value->>'name',
+      category_record.ordinality - 1
+    )
+    returning id into created_category_id;
+
+    for item_record in
+      select value, ordinality
+      from jsonb_array_elements(category_record.value->'items')
+        with ordinality as item(value, ordinality)
+      order by ordinality
+    loop
+      insert into public.menu_items (
+        room_id,
+        category_id,
+        name,
+        description,
+        base_price_twd,
+        position
+      )
+      values (
+        p_room_id,
+        created_category_id,
+        item_record.value->>'name',
+        item_record.value->>'description',
+        (item_record.value->>'basePriceTwd')::integer,
+        item_record.ordinality - 1
+      )
+      returning id into created_item_id;
+
+      for group_record in
+        select value, ordinality
+        from jsonb_array_elements(item_record.value->'optionGroups')
+          with ordinality as option_group(value, ordinality)
+        order by ordinality
+      loop
+        insert into public.option_groups (
+          room_id,
+          menu_item_id,
+          name,
+          min_select,
+          max_select,
+          position
+        )
+        values (
+          p_room_id,
+          created_item_id,
+          group_record.value->>'name',
+          (group_record.value->>'minSelect')::integer,
+          (group_record.value->>'maxSelect')::integer,
+          group_record.ordinality - 1
+        )
+        returning id into created_group_id;
+
+        for option_record in
+          select value, ordinality
+          from jsonb_array_elements(group_record.value->'options')
+            with ordinality as menu_option(value, ordinality)
+          order by ordinality
+        loop
+          insert into public.menu_options (
+            room_id,
+            option_group_id,
+            name,
+            price_delta_twd,
+            position
+          )
+          values (
+            p_room_id,
+            created_group_id,
+            option_record.value->>'name',
+            (option_record.value->>'priceDeltaTwd')::integer,
+            option_record.ordinality - 1
+          );
+        end loop;
+      end loop;
+    end loop;
+  end loop;
+end;
+$$;
+
+create function public.claim_recognition_job(p_job_id uuid)
+returns table (
+  outcome text,
+  job_id uuid,
+  room_id uuid,
+  image_id uuid,
+  storage_path text,
+  processing_token uuid,
+  attempt_count smallint
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_job public.recognition_jobs%rowtype;
+  target_image public.menu_images%rowtype;
+  new_token uuid;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then
+    return query select
+      'skipped'::text, null::uuid, null::uuid, null::uuid,
+      null::text, null::uuid, null::smallint;
+    return;
+  end if;
+
+  perform 1
+  from public.rooms
+  where rooms.id = target_room_id
+  for update;
+
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status in ('completed', 'failed') then
+    return query select
+      'skipped'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  if target_job.status = 'processing'
+    and target_job.lease_expires_at > now() then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  if exists (
+    select 1
+    from public.recognition_jobs as other_job
+    where other_job.room_id = target_job.room_id
+      and other_job.id <> target_job.id
+      and other_job.status = 'processing'
+      and other_job.lease_expires_at > now()
+  ) then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  select *
+  into target_image
+  from public.menu_images
+  where menu_images.room_id = target_job.room_id
+    and menu_images.id = target_job.image_id;
+
+  new_token := extensions.gen_random_uuid();
+  update public.recognition_jobs
+  set status = 'processing',
+      processing_token = new_token,
+      lease_expires_at = now() + interval '5 minutes',
+      failure_reason = null
+  where recognition_jobs.id = target_job.id
+    and (
+      recognition_jobs.status = 'queued'
+      or (
+        recognition_jobs.status = 'processing'
+        and recognition_jobs.lease_expires_at <= now()
+      )
+    );
+
+  if not found then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  update public.menu_images
+  set recognition_status = 'processing',
+      failure_reason = null
+  where menu_images.id = target_job.image_id;
+
+  update public.rooms
+  set status = 'recognizing'
+  where rooms.id = target_job.room_id
+    and rooms.status in ('draft', 'recognizing');
+
+  return query select
+    'claimed'::text,
+    target_job.id,
+    target_job.room_id,
+    target_job.image_id,
+    target_image.storage_path,
+    new_token,
+    target_job.attempt_count;
+end;
+$$;
+
+create function public.list_recognition_pages(p_room_id uuid)
+returns table (
+  job_id uuid,
+  "position" integer,
+  status text,
+  raw_result jsonb
+)
+language sql
+security definer
+set search_path = ''
+as $$
+  select
+    recognition_jobs.id,
+    menu_images.position,
+    recognition_jobs.status,
+    recognition_jobs.raw_result
+  from public.recognition_jobs
+  join public.menu_images
+    on menu_images.room_id = recognition_jobs.room_id
+    and menu_images.id = recognition_jobs.image_id
+  where recognition_jobs.room_id = p_room_id
+  order by menu_images.position;
+$$;
+
+create function public.complete_recognition_job(
+  p_job_id uuid,
+  p_processing_token uuid,
+  p_raw_result jsonb,
+  p_merged_result jsonb
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_job public.recognition_jobs%rowtype;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then return false; end if;
+
+  perform 1 from public.rooms where rooms.id = target_room_id for update;
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status <> 'processing'
+    or target_job.processing_token is distinct from p_processing_token then
+    return false;
+  end if;
+
+  if p_raw_result is null
+    or p_raw_result->>'schemaVersion' <> '1'
+    or jsonb_typeof(p_raw_result->'categories') <> 'array'
+    or jsonb_typeof(p_raw_result->'warnings') <> 'array' then
+    raise exception using errcode = '22023', message = 'invalid recognition result';
+  end if;
+
+  update public.recognition_jobs
+  set status = 'completed',
+      raw_result = p_raw_result,
+      warnings = p_raw_result->'warnings',
+      processing_token = null,
+      lease_expires_at = null,
+      failure_reason = null
+  where recognition_jobs.id = p_job_id
+    and recognition_jobs.processing_token = p_processing_token;
+
+  update public.menu_images
+  set recognition_status = 'completed',
+      failure_reason = null
+  where menu_images.id = target_job.image_id;
+
+  if not exists (
+    select 1 from public.recognition_jobs
+    where recognition_jobs.room_id = target_job.room_id
+      and recognition_jobs.status not in ('completed', 'failed')
+  ) then
+    if p_merged_result is null then
+      raise exception using
+        errcode = '22023',
+        message = 'terminal room requires merged recognition draft';
+    end if;
+    perform public.replace_room_menu_draft(target_job.room_id, p_merged_result);
+    update public.recognition_jobs
+    set warnings = p_merged_result->'warnings'
+    where recognition_jobs.id = p_job_id;
+    update public.rooms
+    set status = 'reviewing'
+    where rooms.id = target_job.room_id
+      and rooms.status = 'recognizing';
+  end if;
+
+  return true;
+end;
+$$;
+
+create function public.fail_recognition_job(
+  p_job_id uuid,
+  p_processing_token uuid,
+  p_retryable boolean,
+  p_failure_reason text,
+  p_merged_result jsonb
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_job public.recognition_jobs%rowtype;
+  next_attempt smallint;
+  next_status text;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then return 'lost'; end if;
+
+  perform 1 from public.rooms where rooms.id = target_room_id for update;
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status <> 'processing'
+    or target_job.processing_token is distinct from p_processing_token then
+    return 'lost';
+  end if;
+
+  next_attempt := target_job.attempt_count + 1;
+  if p_retryable and next_attempt < 3 then
+    next_status := 'queued';
+  else
+    next_status := 'failed';
+  end if;
+
+  update public.recognition_jobs
+  set status = next_status,
+      attempt_count = next_attempt,
+      processing_token = null,
+      lease_expires_at = null,
+      failure_reason = left(coalesce(p_failure_reason, 'provider_error'), 100),
+      warnings = case
+        when next_status = 'failed' and p_merged_result is not null
+          then p_merged_result->'warnings'
+        else recognition_jobs.warnings
+      end
+  where recognition_jobs.id = p_job_id
+    and recognition_jobs.processing_token = p_processing_token;
+
+  update public.menu_images
+  set recognition_status = case
+        when next_status = 'queued' then 'pending'
+        else 'failed'
+      end,
+      failure_reason = left(coalesce(p_failure_reason, 'provider_error'), 100)
+  where menu_images.id = target_job.image_id;
+
+  if next_status = 'failed'
+    and not exists (
+      select 1 from public.recognition_jobs
+      where recognition_jobs.room_id = target_job.room_id
+        and recognition_jobs.status not in ('completed', 'failed')
+    ) then
+    if p_merged_result is null then
+      raise exception using
+        errcode = '22023',
+        message = 'terminal room requires merged recognition draft';
+    end if;
+    perform public.replace_room_menu_draft(target_job.room_id, p_merged_result);
+    update public.rooms
+    set status = 'reviewing'
+    where rooms.id = target_job.room_id
+      and rooms.status = 'recognizing';
+  end if;
+
+  return case when next_status = 'queued' then 'retryable' else 'failed' end;
+end;
+$$;
+
+create function public.read_recognition_queue()
+returns table (msg_id bigint, message jsonb)
+language sql
+security definer
+set search_path = ''
+as $$
+  select queue_message.msg_id, queue_message.message
+  from pgmq.read('menu-recognition', 330, 4) as queue_message;
+$$;
+
+create function public.delete_recognition_queue_message(p_msg_id bigint)
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  select pgmq.delete('menu-recognition', p_msg_id);
+$$;
+
+revoke all on function public.replace_room_menu_draft(uuid, jsonb)
+from public, anon, authenticated, service_role;
+revoke all on function public.claim_recognition_job(uuid)
+from public, anon, authenticated;
+revoke all on function public.list_recognition_pages(uuid)
+from public, anon, authenticated;
+revoke all on function public.complete_recognition_job(uuid, uuid, jsonb, jsonb)
+from public, anon, authenticated;
+revoke all on function public.fail_recognition_job(uuid, uuid, boolean, text, jsonb)
+from public, anon, authenticated;
+revoke all on function public.read_recognition_queue()
+from public, anon, authenticated;
+revoke all on function public.delete_recognition_queue_message(bigint)
+from public, anon, authenticated;
+
+grant execute on function public.claim_recognition_job(uuid) to service_role;
+grant execute on function public.list_recognition_pages(uuid) to service_role;
+grant execute on function public.complete_recognition_job(uuid, uuid, jsonb, jsonb)
+to service_role;
+grant execute on function public.fail_recognition_job(uuid, uuid, boolean, text, jsonb)
+to service_role;
+grant execute on function public.read_recognition_queue() to service_role;
+grant execute on function public.delete_recognition_queue_message(bigint)
+to service_role;
+
+select cron.schedule(
+  'recognize-menu-pages-every-minute',
+  '* * * * *',
+  $cron$
+    select net.http_post(
+      url := secrets.project_url || '/functions/v1/recognize-menu-page',
+      headers := jsonb_build_object(
+        'content-type', 'application/json',
+        'x-recognition-worker-secret', secrets.worker_secret
+      ),
+      body := '{}'::jsonb
+    )
+    from (
+      select
+        max(decrypted_secret) filter (where name = 'project_url') as project_url,
+        max(decrypted_secret) filter (
+          where name = 'recognition_worker_secret'
+        ) as worker_secret
+      from vault.decrypted_secrets
+    ) as secrets
+    where secrets.project_url is not null
+      and secrets.worker_secret is not null;
+  $cron$
+);

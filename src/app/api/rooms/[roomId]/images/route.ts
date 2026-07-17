@@ -8,6 +8,7 @@ import {
   validateRoomImageCount,
   validateSourceImage,
 } from "@/features/menu/domain/image-policy";
+import { enqueueRecognition } from "@/features/menu/server/jobs";
 import {
   createServiceRoleSupabaseClient,
   createUserScopedSupabaseClient,
@@ -337,6 +338,8 @@ export async function POST(request: Request, context: RouteContext) {
       }
       return errorResponse("image_confirmation_failed", 500);
     }
+
+    void enqueueRecognition(row.job_id).catch(() => undefined);
 
     return NextResponse.json(
       {

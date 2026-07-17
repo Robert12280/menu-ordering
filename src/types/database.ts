@@ -434,6 +434,27 @@ export type Database = {
         }
         Returns: boolean
       }
+      claim_recognition_job: {
+        Args: { p_job_id: string }
+        Returns: {
+          attempt_count: number | null
+          image_id: string | null
+          job_id: string | null
+          outcome: string
+          processing_token: string | null
+          room_id: string | null
+          storage_path: string | null
+        }[]
+      }
+      complete_recognition_job: {
+        Args: {
+          p_job_id: string
+          p_merged_result: Json
+          p_processing_token: string
+          p_raw_result: Json
+        }
+        Returns: boolean
+      }
       create_menu_image_upload: {
         Args: {
           p_byte_size: number
@@ -452,6 +473,29 @@ export type Database = {
         }[]
       }
       create_room: { Args: never; Returns: string }
+      delete_recognition_queue_message: {
+        Args: { p_msg_id: number }
+        Returns: boolean
+      }
+      fail_recognition_job: {
+        Args: {
+          p_failure_reason: string
+          p_job_id: string
+          p_merged_result: Json
+          p_processing_token: string
+          p_retryable: boolean
+        }
+        Returns: string
+      }
+      list_recognition_pages: {
+        Args: { p_room_id: string }
+        Returns: {
+          job_id: string
+          position: number
+          raw_result: Json | null
+          status: string
+        }[]
+      }
       prepare_menu_image_upload: {
         Args: {
           p_host_user_id: string
@@ -461,6 +505,17 @@ export type Database = {
         Returns: string
       }
       publish_room: { Args: { p_room_id: string }; Returns: string }
+      read_recognition_queue: {
+        Args: never
+        Returns: {
+          message: Json
+          msg_id: number
+        }[]
+      }
+      replace_room_menu_draft: {
+        Args: { p_merged_result: Json; p_room_id: string }
+        Returns: undefined
+      }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }
     }
     Enums: {

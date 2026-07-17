@@ -149,6 +149,10 @@ enabled = true
 max_buckets = 10
 max_indexes = 5
 
+[functions.recognize-menu-page]
+enabled = true
+verify_jwt = false
+
 # Vector Buckets is available to Supabase Pro plan.
 # [storage.vector.buckets.documents-openai]
 

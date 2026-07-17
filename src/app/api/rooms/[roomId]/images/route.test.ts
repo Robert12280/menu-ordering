@@ -1,15 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createServiceRoleSupabaseClient, createUserScopedSupabaseClient } =
+const {
+  createServiceRoleSupabaseClient,
+  createUserScopedSupabaseClient,
+  enqueueRecognition,
+} =
   vi.hoisted(() => ({
     createServiceRoleSupabaseClient: vi.fn(),
     createUserScopedSupabaseClient: vi.fn(),
+    enqueueRecognition: vi.fn(),
   }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createServiceRoleSupabaseClient,
   createUserScopedSupabaseClient,
 }));
+vi.mock("@/features/menu/server/jobs", () => ({ enqueueRecognition }));
 
 import { POST } from "./route";
 
@@ -113,6 +119,7 @@ describe("POST /api/rooms/:roomId/images", () => {
       data: new Blob([new Uint8Array(750_000)], { type: "image/webp" }),
       error: null,
     });
+    enqueueRecognition.mockResolvedValue(undefined);
     serviceRpc.mockImplementation((functionName: string) => {
       if (functionName === "prepare_menu_image_upload") {
         return Promise.resolve({
@@ -178,12 +185,25 @@ describe("POST /api/rooms/:roomId/images", () => {
       p_width: 1500,
     });
     expect(userRpc).not.toHaveBeenCalled();
+    expect(enqueueRecognition).toHaveBeenCalledWith(JOB_ID);
+    expect(serviceRpc.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueRecognition.mock.invocationCallOrder[0],
+    );
     await expect(response.json()).resolves.toEqual({
       imageId: IMAGE_ID,
       jobId: JOB_ID,
       position: 0,
       status: "queued",
     });
+  });
+
+  it("keeps a committed confirmation successful when the best-effort wake fails", async () => {
+    enqueueRecognition.mockRejectedValue(new Error("worker unavailable"));
+
+    const response = await POST(request(confirmBody), context());
+
+    expect(response.status).toBe(201);
+    expect(enqueueRecognition).toHaveBeenCalledWith(JOB_ID);
   });
 
   it.each([

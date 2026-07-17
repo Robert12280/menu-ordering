@@ -353,6 +353,11 @@ begin
   values (p_room_id, p_image_id)
   returning id into created_job_id;
 
+  perform pgmq.send(
+    'menu-recognition',
+    jsonb_build_object('jobId', created_job_id)
+  );
+
   update public.menu_image_upload_reservations
   set state = 'confirmed'
   where menu_image_upload_reservations.image_id = p_image_id;
