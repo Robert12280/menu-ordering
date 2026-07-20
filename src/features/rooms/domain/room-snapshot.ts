@@ -1,4 +1,5 @@
 import type { MenuSnapshot } from "@/features/menu/domain/menu-snapshot";
+import type { OrderLineView } from "@/features/orders/domain/order";
 
 export interface RoomMember {
   id: string;
@@ -18,14 +19,6 @@ export interface RoomNoticeView {
 
 export interface RoomSnapshot extends MenuSnapshot {
   members: RoomMember[];
-  orderLines: Array<{
-    id: string;
-    participantId: string;
-    itemId: string;
-    selectedOptions: Array<{ groupId: string; optionId: string }>;
-    quantity: number;
-    unitPriceTwd: number;
-    version: number;
-  }>;
+  orderLines: OrderLineView[];
   notices: RoomNoticeView[];
 }

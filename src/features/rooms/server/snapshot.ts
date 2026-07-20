@@ -75,7 +75,7 @@ const roomSnapshotRpcSchema = z.object({
       id: z.string().uuid(),
       participantId: z.string().uuid(),
       itemId: z.string().uuid(),
-      quantity: z.number().int().positive(),
+      quantity: z.number().int().min(1).max(99),
       unitPriceTwd: z.number().int().nonnegative(),
       version: z.number().int().positive(),
       options: z.array(

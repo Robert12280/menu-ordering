@@ -304,4 +304,14 @@ describe("getRoomSnapshot", () => {
       new RoomSnapshotError("invalid_snapshot"),
     );
   });
+
+  it("rejects an RPC payload with an order quantity above 99", async () => {
+    const data = rpcSnapshot();
+    data.orderLines[0].quantity = 100;
+    rpc.mockResolvedValue({ data, error: null });
+
+    await expect(getRoomSnapshot(ROOM_ID)).rejects.toEqual(
+      new RoomSnapshotError("invalid_snapshot"),
+    );
+  });
 });
