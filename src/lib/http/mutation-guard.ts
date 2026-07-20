@@ -16,8 +16,38 @@ export class MutationGuardError extends Error {
   }
 }
 
+function publicRequestOrigin(request: Request): string {
+  const host = request.headers.get("host");
+  if (!host) throw new MutationGuardError("cross_origin_request", 403);
+
+  const forwardedProtocol = request.headers.get("x-forwarded-proto");
+  const protocol =
+    forwardedProtocol ?? new URL(request.url).protocol.replace(/:$/u, "");
+  if (protocol !== "http" && protocol !== "https") {
+    throw new MutationGuardError("cross_origin_request", 403);
+  }
+
+  let publicUrl: URL;
+  try {
+    publicUrl = new URL(`${protocol}://${host}`);
+  } catch {
+    throw new MutationGuardError("cross_origin_request", 403);
+  }
+  if (
+    publicUrl.username ||
+    publicUrl.password ||
+    publicUrl.pathname !== "/" ||
+    publicUrl.search ||
+    publicUrl.hash ||
+    publicUrl.host.toLowerCase() !== host.toLowerCase()
+  ) {
+    throw new MutationGuardError("cross_origin_request", 403);
+  }
+  return publicUrl.origin;
+}
+
 export function assertMutationMetadata(request: Request, maxBytes: number) {
-  const requestOrigin = new URL(request.url).origin;
+  const requestOrigin = publicRequestOrigin(request);
   if (request.headers.get("origin") !== requestOrigin) {
     throw new MutationGuardError("cross_origin_request", 403);
   }

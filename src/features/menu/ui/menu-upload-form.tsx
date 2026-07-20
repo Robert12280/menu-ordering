@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { normalizeImage } from "../browser/normalize-image";
 import {
@@ -31,6 +38,26 @@ export interface UploadedMenuImage {
   status: "queued";
 }
 
+type RecognitionStatus = "queued" | "processing" | "completed" | "failed";
+
+interface RecognitionProgressResponse {
+  pages: Array<{
+    imageId: string;
+    jobId: string;
+    position: number;
+    status: RecognitionStatus;
+    attempts: number;
+  }>;
+  allTerminal: boolean;
+  reviewReady: boolean;
+}
+
+type UploadedPageState = Omit<UploadedMenuImage, "status"> & {
+  fileName: string;
+  status: RecognitionStatus;
+  history: RecognitionStatus[];
+};
+
 async function readSuccessfulJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
@@ -54,12 +81,40 @@ function messageFor(error: ImagePolicyError): string {
   return "只支援 JPEG、PNG、WebP、HEIC 或 HEIF 圖片";
 }
 
+function subscribeToHydration() {
+  return () => undefined;
+}
+
+function hydratedClientSnapshot() {
+  return true;
+}
+
+function hydratedServerSnapshot() {
+  return false;
+}
+
 export function MenuUploadForm() {
+  const isHydrated = useSyncExternalStore(
+    subscribeToHydration,
+    hydratedClientSnapshot,
+    hydratedServerSnapshot,
+  );
   const [images, setImages] = useState<SelectedImage[]>([]);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [isUploading, setIsUploading] = useState(false);
   const [uploadedCount, setUploadedCount] = useState(0);
+  const [roomId, setRoomId] = useState<string>();
+  const [uploadedPages, setUploadedPages] = useState<UploadedPageState[]>([]);
+  const [reviewReady, setReviewReady] = useState(false);
   const imagesRef = useRef(images);
+  const roomIdRef = useRef<string | undefined>(undefined);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const pollProgressRef = useRef<
+    (targetRoomId: string, retryDelay: number) => Promise<void>
+  >(async () => undefined);
+  const mountedRef = useRef(false);
 
   useEffect(() => {
     imagesRef.current = images;
@@ -125,6 +180,74 @@ export function MenuUploadForm() {
     setErrorMessage(undefined);
   }
 
+  const scheduleProgressPoll = useCallback(
+    (targetRoomId: string, delay: number) => {
+      if (!mountedRef.current || document.hidden) return;
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = setTimeout(() => {
+        void pollProgressRef.current(targetRoomId, Math.max(delay, 250));
+      }, delay);
+    },
+    [],
+  );
+
+  const pollProgress = useCallback(
+    async (targetRoomId: string, retryDelay: number) => {
+      if (!mountedRef.current || document.hidden) return;
+      try {
+        const response = await fetch(`/api/rooms/${targetRoomId}/recognition`);
+        if (!response.ok) throw new Error("progress_failed");
+        const progress =
+          (await response.json()) as RecognitionProgressResponse;
+        if (!mountedRef.current || roomIdRef.current !== targetRoomId) return;
+        setUploadedPages((current) =>
+          progress.pages.map((page) => {
+            const previous = current.find(
+              (candidate) => candidate.imageId === page.imageId,
+            );
+            const history = previous?.history ?? [];
+            return {
+              imageId: page.imageId,
+              jobId: page.jobId,
+              position: page.position,
+              fileName: previous?.fileName ?? `第 ${page.position + 1} 頁`,
+              status: page.status,
+              history: history.includes(page.status)
+                ? history
+                : [...history, page.status],
+            };
+          }),
+        );
+        setReviewReady(progress.reviewReady);
+        if (!progress.allTerminal) {
+          scheduleProgressPoll(targetRoomId, 500);
+        }
+      } catch {
+        scheduleProgressPoll(targetRoomId, Math.min(retryDelay * 2, 2_000));
+      }
+    },
+    [scheduleProgressPoll],
+  );
+
+  useEffect(() => {
+    pollProgressRef.current = pollProgress;
+  }, [pollProgress]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const resumeWhenVisible = () => {
+      if (!document.hidden && roomIdRef.current) {
+        scheduleProgressPoll(roomIdRef.current, 0);
+      }
+    };
+    document.addEventListener("visibilitychange", resumeWhenVisible);
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener("visibilitychange", resumeWhenVisible);
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    };
+  }, [scheduleProgressPoll]);
+
   async function uploadImages() {
     if (images.length === 0 || isUploading) return;
 
@@ -135,6 +258,10 @@ export function MenuUploadForm() {
     try {
       const roomResponse = await fetch("/api/rooms", { method: "POST" });
       const room = await readSuccessfulJson<RoomResponse>(roomResponse);
+      setRoomId(room.roomId);
+      roomIdRef.current = room.roomId;
+      setUploadedPages([]);
+      setReviewReady(false);
       const supabase = getBrowserSupabaseClient();
       let completed = 0;
 
@@ -200,11 +327,21 @@ export function MenuUploadForm() {
             }),
           },
         );
-        await readSuccessfulJson<UploadedMenuImage>(confirmationResponse);
+        const uploaded =
+          await readSuccessfulJson<UploadedMenuImage>(confirmationResponse);
+        setUploadedPages((current) => [
+          ...current,
+          {
+            ...uploaded,
+            fileName: image.file.name,
+            history: [uploaded.status],
+          },
+        ]);
 
         completed += 1;
         setUploadedCount(completed);
       }
+      scheduleProgressPoll(room.roomId, 250);
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "上傳失敗，請稍後再試",
@@ -228,7 +365,7 @@ export function MenuUploadForm() {
         type="file"
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
         multiple
-        disabled={isUploading}
+        disabled={!isHydrated || isUploading}
         onChange={(event) => {
           selectFiles(event.currentTarget.files);
           event.currentTarget.value = "";
@@ -278,6 +415,30 @@ export function MenuUploadForm() {
 
       {uploadedCount > 0 ? (
         <p role="status">{uploadedCount} 張圖片已排入辨識</p>
+      ) : null}
+
+      {uploadedPages.length > 0 ? (
+        <section role="region" aria-label="菜單辨識進度">
+          <ol>
+            {[...uploadedPages]
+              .sort((left, right) => left.position - right.position)
+              .map((page) => (
+                <li
+                  key={page.imageId}
+                  data-testid={`recognition-page-${page.position + 1}`}
+                >
+                  <span>{`第 ${page.position + 1} 頁：${page.fileName}`}</span>
+                  <span aria-label={`第 ${page.position + 1} 頁目前狀態`}>
+                    {page.status}
+                  </span>
+                  <small>{`歷程：${page.history.join(" → ")}`}</small>
+                </li>
+              ))}
+          </ol>
+          {reviewReady && roomId ? (
+            <Link href={`/rooms/${roomId}/review`}>檢查辨識結果</Link>
+          ) : null}
+        </section>
       ) : null}
     </form>
   );

@@ -1,4 +1,3 @@
-import OpenAI from "openai";
 import {
   assertRecognizedMenu,
   type RecognizedItem,
@@ -8,8 +7,8 @@ import { readServerEnv } from "@/lib/env/server";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 import type { VisionMenuExtractor } from "./extractor";
+import { createVisionMenuExtractor } from "./extractor-factory";
 import {
-  OpenAiVisionMenuExtractor,
   RecognitionProviderError,
 } from "./openai-extractor";
 
@@ -285,7 +284,24 @@ async function mergedDraftForTerminalTransition(
     });
   }
   positionedResults.sort((left, right) => left.position - right.position);
-  return mergeRecognizedPages(positionedResults.map(({ result }) => result));
+  const pageResults = positionedResults.map(({ result }) => result);
+  const merged = mergeRecognizedPages(pageResults);
+  const rawWarningKeys = new Set(
+    pageResults.flatMap((result) =>
+      result.warnings.map((warning) =>
+        JSON.stringify([warning.code, warning.message]),
+      ),
+    ),
+  );
+  const generatedWarnings = merged.warnings.filter(
+    (warning) =>
+      !rawWarningKeys.has(JSON.stringify([warning.code, warning.message])),
+  );
+
+  return {
+    ...merged,
+    warnings: [...(currentResult?.warnings ?? []), ...generatedWarnings],
+  };
 }
 
 export function createRecognitionJobProcessor(dependencies: {
@@ -304,6 +320,11 @@ export function createRecognitionJobProcessor(dependencies: {
 
     const job = claim.job;
     try {
+      const currentPage = (await dependencies.store.listRoomPages(job.roomId))
+        .find((page) => page.jobId === job.jobId);
+      if (!currentPage) {
+        throw new Error("Recognition job page position is unavailable.");
+      }
       const imageUrl = await dependencies.store.createSignedImageUrl(
         job.storagePath,
         300,
@@ -312,6 +333,7 @@ export function createRecognitionJobProcessor(dependencies: {
         jobId: job.jobId,
         imageUrl,
         languageHints: ["zh-Hant", "en"],
+        pagePosition: currentPage.position,
       });
       const mergedDraft = await mergedDraftForTerminalTransition(
         dependencies.store,
@@ -356,9 +378,7 @@ export async function processRecognitionJob(
     const env = readServerEnv();
     productionProcessor = createRecognitionJobProcessor({
       store: createSupabaseRecognitionJobStore(),
-      extractor: new OpenAiVisionMenuExtractor(
-        new OpenAI({ apiKey: env.OPENAI_API_KEY }),
-      ),
+      extractor: createVisionMenuExtractor(env),
     });
   }
   return productionProcessor(jobId);

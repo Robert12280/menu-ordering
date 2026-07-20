@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:host": "node scripts/e2e-host-harness.mjs",
     "supabase": "supabase"
   },
   "keywords": [],

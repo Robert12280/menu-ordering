@@ -4,12 +4,14 @@ import {
   APIError,
 } from "openai";
 import { describe, expect, it } from "vitest";
-import fixture from "../../../../tests/fixtures/menu-recognition.json";
+import fixtureDocument from "../../../../tests/fixtures/menu-recognition.json";
 import { menuRecognitionJsonSchema } from "../../../../shared/menu/recognition-contract";
 import {
   OpenAiVisionMenuExtractor,
   RecognitionProviderError,
 } from "./openai-extractor";
+
+const fixture = fixtureDocument.pages[1];
 
 interface FakeResponse {
   output_text: string;

@@ -140,7 +140,7 @@ export async function loadMenuReview(roomId: string): Promise<{
   const { hostId, userSupabase } = await verifiedHost();
   await assertHostRoom(userSupabase, roomId);
   const service = createServiceRoleSupabaseClient();
-  const roomResult = await service
+  const roomResult = await userSupabase
     .from("rooms")
     .select("id, menu_version, status")
     .eq("id", roomId)
@@ -158,32 +158,32 @@ export async function loadMenuReview(roomId: string): Promise<{
 
   const [categoriesResult, itemsResult, groupsResult, optionsResult, jobsResult, imagesResult] =
     await Promise.all([
-      service
+      userSupabase
         .from("categories")
         .select("id, name, position")
         .eq("room_id", roomId)
         .order("position"),
-      service
+      userSupabase
         .from("menu_items")
         .select("id, category_id, name, description, base_price_twd, position")
         .eq("room_id", roomId)
         .order("position"),
-      service
+      userSupabase
         .from("option_groups")
         .select("id, menu_item_id, name, min_select, max_select, position")
         .eq("room_id", roomId)
         .order("position"),
-      service
+      userSupabase
         .from("menu_options")
         .select("id, option_group_id, name, price_delta_twd, position")
         .eq("room_id", roomId)
         .order("position"),
-      service
+      userSupabase
         .from("recognition_jobs")
         .select("id, warnings, warnings_resolved_at, resolved_warning_indexes")
         .eq("room_id", roomId)
         .order("created_at"),
-      service
+      userSupabase
         .from("menu_images")
         .select("storage_path, position")
         .eq("room_id", roomId)

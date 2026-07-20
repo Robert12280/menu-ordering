@@ -197,7 +197,9 @@ export class OpenAiVisionMenuExtractor implements VisionMenuExtractor {
     jobId: string;
     imageUrl: string;
     languageHints: readonly ["zh-Hant", "en"];
+    pagePosition?: number;
   }): Promise<RecognizedMenu> {
+    void input.pagePosition;
     const response = await this.createResponse({
       model: "gpt-5.6-terra",
       store: false,

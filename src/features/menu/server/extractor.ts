@@ -5,5 +5,6 @@ export interface VisionMenuExtractor {
     jobId: string;
     imageUrl: string;
     languageHints: readonly ["zh-Hant", "en"];
+    pagePosition?: number;
   }): Promise<RecognizedMenu>;
 }

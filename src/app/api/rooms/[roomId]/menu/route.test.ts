@@ -44,6 +44,7 @@ function request(
     method: "PUT",
     headers: {
       "content-type": "application/json",
+      host: "localhost",
       origin: "http://localhost",
       ...headers,
     },
@@ -114,6 +115,32 @@ describe("/api/rooms/:roomId/menu", () => {
       { roomId: ROOM_ID, ...body },
       authorization,
     );
+  });
+
+  it("compares Origin with the public Host instead of the internal listener URL", async () => {
+    saveMenuDraft.mockResolvedValue({ ...draft, version: 4 });
+    const response = await PUT(
+      new Request(
+        `http://0.0.0.0:3000/api/rooms/${ROOM_ID}/menu`,
+        {
+          method: "PUT",
+          headers: {
+            "content-type": "application/json",
+            host: "127.0.0.1:3000",
+            origin: "http://127.0.0.1:3000",
+          },
+          body: JSON.stringify({
+            expectedVersion: 3,
+            categories: [],
+            resolvedWarnings: [],
+          }),
+        },
+      ),
+      context(),
+    );
+
+    expect(response.status).toBe(200);
+    expect(saveMenuDraft).toHaveBeenCalled();
   });
 
   it("rejects client-controlled room, host, status, and version aliases", async () => {
@@ -221,6 +248,7 @@ describe("/api/rooms/:roomId/menu", () => {
         method: "PUT",
         headers: {
           "content-type": "application/json",
+          host: "localhost",
           origin: "http://localhost",
         },
         body: JSON.stringify({ note: "菜".repeat(350_000) }),

@@ -52,7 +52,9 @@ function store(overrides: Partial<RecognitionJobStore> = {}) {
     createSignedImageUrl: vi
       .fn()
       .mockResolvedValue("https://storage.test/menu-image?signature=test"),
-    listRoomPages: vi.fn().mockResolvedValue([]),
+    listRoomPages: vi.fn().mockResolvedValue([
+      { jobId: JOB_ID, position: 0, status: "processing", rawResult: null },
+    ]),
     complete: vi.fn().mockResolvedValue(true),
     fail: vi.fn().mockImplementation(async ({ retryable }) => ({
       accepted: true,
@@ -82,6 +84,7 @@ describe("processRecognitionJob", () => {
       jobId: JOB_ID,
       imageUrl: "https://storage.test/menu-image?signature=test",
       languageHints: ["zh-Hant", "en"],
+      pagePosition: 0,
     });
     expect(jobStore.complete).toHaveBeenCalledWith({
       jobId: JOB_ID,
@@ -215,8 +218,29 @@ describe("processRecognitionJob", () => {
     });
   });
 
-  it("merges prior completed pages in image position order on the last terminal job", async () => {
-    const earlier = menu([
+  it("persists only terminal-page and cross-page warnings with the full three-page draft", async () => {
+    const priorWarning = {
+      code: "missing_price" as const,
+      message: "找不到招牌紅茶的價格。",
+    };
+    const currentWarning = {
+      code: "unclear_relationship" as const,
+      message: "請確認紅茶選項關係。",
+    };
+    const firstPage = menu([
+      {
+        name: "飲料",
+        items: [
+          {
+            name: "招牌紅茶",
+            description: null,
+            basePriceTwd: 0,
+            optionGroups: [],
+          },
+        ],
+      },
+    ], [priorWarning]);
+    const secondPage = menu([
       {
         name: "飲料",
         items: [
@@ -229,38 +253,61 @@ describe("processRecognitionJob", () => {
         ],
       },
     ]);
+    const currentPage = menu([
+      {
+        name: "飲料",
+        items: [
+          {
+            name: "紅茶",
+            description: null,
+            basePriceTwd: 60,
+            optionGroups: [],
+          },
+        ],
+      },
+    ], [currentWarning]);
     const pages: RecognitionPageState[] = [
-      { jobId: JOB_ID, position: 1, status: "processing", rawResult: null },
       {
         jobId: "50000000-0000-4000-8000-000000000005",
         position: 0,
         status: "completed",
-        rawResult: earlier,
+        rawResult: firstPage,
       },
       {
         jobId: "60000000-0000-4000-8000-000000000006",
-        position: 2,
-        status: "failed",
-        rawResult: null,
+        position: 1,
+        status: "completed",
+        rawResult: secondPage,
       },
+      { jobId: JOB_ID, position: 2, status: "processing", rawResult: null },
     ];
     const jobStore = store({
       listRoomPages: vi.fn().mockResolvedValue(pages),
     });
     const processRecognitionJob = createRecognitionJobProcessor({
       store: jobStore,
-      extractor: { extract: vi.fn().mockResolvedValue(singlePage) },
+      extractor: { extract: vi.fn().mockResolvedValue(currentPage) },
     });
 
     await processRecognitionJob(JOB_ID);
 
+    const mergedDraft = vi.mocked(jobStore.complete).mock.calls[0][0]
+      .mergedDraft;
+    expect(
+      mergedDraft?.categories.flatMap((category) =>
+        category.items.map((item) => item.name),
+      ),
+    ).toEqual(["招牌紅茶", "紅茶", "紅茶"]);
+    expect(mergedDraft?.warnings).toEqual([
+      currentWarning,
+      {
+        code: "possible_duplicate",
+        message: "同名品項「紅茶」的價格或選項不同，請確認是否為重複品項。",
+      },
+    ]);
+    expect(mergedDraft?.warnings).not.toContainEqual(priorWarning);
     expect(jobStore.complete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mergedDraft: menu([
-          ...earlier.categories,
-          ...singlePage.categories,
-        ]),
-      }),
+      expect.objectContaining({ rawResult: currentPage }),
     );
   });
 });

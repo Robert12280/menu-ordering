@@ -32,6 +32,7 @@ function request(headers: Record<string, string> = {}) {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      host: "localhost",
       origin: "http://localhost",
       ...headers,
     },

@@ -1,29 +1,43 @@
 {
-  "schemaVersion": 1,
-  "categories": [
+  "pages": [
     {
-      "name": "飲料 Drinks",
-      "items": [
+      "schemaVersion": 1,
+      "categories": [
         {
-          "name": "紅茶 Black Tea",
-          "description": null,
-          "basePriceTwd": 40,
-          "optionGroups": [
+          "name": "飲料",
+          "items": [
             {
-              "name": "大小 Size",
-              "minSelect": 1,
-              "maxSelect": 1,
-              "options": [
-                {
-                  "name": "大杯 Large",
-                  "priceDeltaTwd": 10
-                }
-              ]
+              "name": "招牌紅茶",
+              "description": null,
+              "basePriceTwd": 0,
+              "optionGroups": []
             }
           ]
         }
+      ],
+      "warnings": [
+        {
+          "code": "missing_price",
+          "message": "找不到招牌紅茶的價格，請確認 categories[0].items[0]。"
+        }
       ]
+    },
+    {
+      "schemaVersion": 1,
+      "categories": [
+        {
+          "name": "飲料",
+          "items": [
+            {
+              "name": "木瓜牛奶",
+              "description": null,
+              "basePriceTwd": 70,
+              "optionGroups": []
+            }
+          ]
+        }
+      ],
+      "warnings": []
     }
-  ],
-  "warnings": []
+  ]
 }

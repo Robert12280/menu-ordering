@@ -1,5 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_SOURCE_BYTES } from "../domain/image-policy";
 import { MenuUploadForm } from "./menu-upload-form";
@@ -50,6 +51,14 @@ describe("MenuUploadForm", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps file selection disabled on the server and enables it on the client", () => {
+    expect(renderToString(<MenuUploadForm />)).toContain('disabled=""');
+
+    render(<MenuUploadForm />);
+
+    expect(screen.getByLabelText("選擇菜單圖片")).toBeEnabled();
   });
 
   it("rejects a ninth selected image", async () => {
@@ -234,6 +243,74 @@ describe("MenuUploadForm", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "1 張圖片已排入辨識",
     );
+  });
+
+  it("shows each page queued, polls to completed, and opens host review", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ roomId: "room-id" }), { status: 201 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            signedUpload: {
+              path: "room-id/image-id",
+              token: "signed-token",
+            },
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            jobId: "job-id",
+            position: 0,
+            status: "queued",
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            roomId: "room-id",
+            pages: [
+              {
+                imageId: "image-id",
+                jobId: "job-id",
+                position: 0,
+                status: "completed",
+                attempts: 1,
+              },
+            ],
+            allTerminal: true,
+            reviewReady: true,
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+
+    await user.upload(
+      screen.getByLabelText("選擇菜單圖片"),
+      pngFile("front.png"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "建立房間並上傳" }),
+    );
+
+    const page = await screen.findByTestId("recognition-page-1");
+    expect(page).toHaveTextContent("queued");
+    expect(await within(page).findByText("completed")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "檢查辨識結果" }),
+    ).toHaveAttribute("href", "/rooms/room-id/review");
   });
 
   it("aborts the reservation when the signed upload transport fails", async () => {
