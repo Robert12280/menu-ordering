@@ -1,0 +1,200 @@
+import { z } from "zod";
+import type { RoomSnapshot } from "../domain/room-snapshot";
+import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
+
+const roomStatusSchema = z.enum([
+  "draft",
+  "recognizing",
+  "reviewing",
+  "open",
+  "locked",
+  "expired",
+]);
+
+const menuOptionSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  priceDeltaTwd: z.number().int().nonnegative(),
+  position: z.number().int().nonnegative(),
+});
+
+const menuOptionGroupSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  minSelect: z.number().int().nonnegative(),
+  maxSelect: z.number().int().nonnegative(),
+  position: z.number().int().nonnegative(),
+  options: z.array(menuOptionSchema),
+});
+
+const menuItemSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  basePriceTwd: z.number().int().nonnegative(),
+  position: z.number().int().nonnegative(),
+  optionGroups: z.array(menuOptionGroupSchema),
+});
+
+const menuCategorySchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  position: z.number().int().nonnegative(),
+  items: z.array(menuItemSchema),
+});
+
+const roomSnapshotRpcSchema = z.object({
+  schemaVersion: z.literal(1),
+  room: z.object({
+    id: z.string().uuid(),
+    status: roomStatusSchema,
+    currency: z.string(),
+    version: z.number().int().nonnegative(),
+    menuVersion: z.number().int().nonnegative(),
+    lockedAt: z.string().nullable(),
+    expiresAt: z.string(),
+  }),
+  menu: z.object({
+    schemaVersion: z.literal(1),
+    roomId: z.string().uuid(),
+    version: z.number().int().nonnegative(),
+    status: roomStatusSchema,
+    categories: z.array(menuCategorySchema),
+  }),
+  currentParticipantId: z.string().uuid(),
+  participants: z.array(
+    z.object({
+      id: z.string().uuid(),
+      nickname: z.string(),
+      role: z.enum(["host", "guest"]),
+      createdAt: z.string(),
+    }),
+  ),
+  orderLines: z.array(
+    z.object({
+      id: z.string().uuid(),
+      participantId: z.string().uuid(),
+      itemId: z.string().uuid(),
+      quantity: z.number().int().positive(),
+      unitPriceTwd: z.number().int().nonnegative(),
+      version: z.number().int().positive(),
+      options: z.array(
+        z.object({
+          optionGroupId: z.string().uuid(),
+          optionId: z.string().uuid(),
+        }),
+      ),
+    }),
+  ),
+  notices: z.array(
+    z.object({
+      id: z.string().uuid(),
+      type: z.enum(["price_changed", "order_cancelled"]),
+      affectedParticipantId: z.string().uuid().nullable(),
+      payload: z.object({ message: z.string().optional() }),
+      createdAt: z.string(),
+      readAt: z.string().nullable(),
+    }),
+  ),
+});
+
+export type RoomSnapshotErrorCode =
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "expired"
+  | "invalid_snapshot"
+  | "snapshot_failed";
+
+export class RoomSnapshotError extends Error {
+  constructor(readonly code: RoomSnapshotErrorCode) {
+    super(code);
+    this.name = "RoomSnapshotError";
+  }
+}
+
+function byPosition<T extends { position: number }>(left: T, right: T) {
+  return left.position - right.position;
+}
+
+function noticeMessage(
+  type: "price_changed" | "order_cancelled",
+  payload: { message?: string },
+) {
+  if (payload.message) return payload.message;
+  return type === "price_changed" ? "價格已變更" : "訂單已取消";
+}
+
+function mapRpcError(error: { code?: string } | null): RoomSnapshotError {
+  if (error?.code === "42501") return new RoomSnapshotError("unauthorized");
+  if (error?.code === "P2001") return new RoomSnapshotError("forbidden");
+  if (error?.code === "P2006") return new RoomSnapshotError("not_found");
+  return new RoomSnapshotError("snapshot_failed");
+}
+
+export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
+  const supabase = await createUserScopedSupabaseClient();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user) {
+    throw new RoomSnapshotError("unauthorized");
+  }
+
+  let rpcResult: { data: unknown; error: { code?: string } | null };
+  try {
+    rpcResult = await supabase.rpc("room_snapshot", { p_room_id: roomId });
+  } catch {
+    throw new RoomSnapshotError("snapshot_failed");
+  }
+  if (rpcResult.error) throw mapRpcError(rpcResult.error);
+
+  const parsed = roomSnapshotRpcSchema.safeParse(rpcResult.data);
+  if (!parsed.success) throw new RoomSnapshotError("invalid_snapshot");
+  if (parsed.data.room.status === "expired") {
+    throw new RoomSnapshotError("expired");
+  }
+
+  return {
+    schemaVersion: parsed.data.menu.schemaVersion,
+    roomId: parsed.data.room.id,
+    version: parsed.data.room.version,
+    status: parsed.data.room.status,
+    categories: parsed.data.menu.categories
+      .sort(byPosition)
+      .map((category) => ({
+        ...category,
+        items: category.items.sort(byPosition).map((item) => ({
+          ...item,
+          optionGroups: item.optionGroups.sort(byPosition).map((group) => ({
+            ...group,
+            options: group.options.sort(byPosition),
+          })),
+        })),
+      })),
+    members: parsed.data.participants.map((participant) => ({
+      id: participant.id,
+      nickname: participant.nickname,
+      role: participant.role,
+      online: false,
+    })),
+    orderLines: parsed.data.orderLines.map((line) => ({
+      id: line.id,
+      participantId: line.participantId,
+      itemId: line.itemId,
+      selectedOptions: line.options.map((option) => ({
+        groupId: option.optionGroupId,
+        optionId: option.optionId,
+      })),
+      quantity: line.quantity,
+      unitPriceTwd: line.unitPriceTwd,
+      version: line.version,
+    })),
+    notices: parsed.data.notices.map((notice) => ({
+      id: notice.id,
+      kind: notice.type,
+      message: noticeMessage(notice.type, notice.payload),
+      affectedParticipantId: notice.affectedParticipantId,
+      createdAt: notice.createdAt,
+      readAt: notice.readAt,
+    })),
+  };
+}
