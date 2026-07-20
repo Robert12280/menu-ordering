@@ -1,13 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
   assertLocalSupabaseUrl,
   createEdgeFunctionEnvironment,
+  createHostPlaywrightEnvironment,
+  createWorkerSecret,
   parseSupabaseStatusEnv,
   resolveCapturedCommand,
   terminateProcessGroup,
   waitForRpcSchema,
   withCleanup,
+  writeEdgeFunctionEnvironment,
 } from "./e2e-host-harness.mjs";
 
 describe("host E2E harness", () => {
@@ -81,6 +92,48 @@ SECRET_KEY="local-secret"
       "APP_INTERNAL_URL=http://host.docker.internal:3000",
     );
     expect(environment).toContain("RECOGNITION_WORKER_SECRET=");
+  });
+
+  it("creates a fresh worker secret for every harness run", () => {
+    const first = createWorkerSecret();
+    const second = createWorkerSecret();
+
+    expect(first).toMatch(/^[a-f0-9]{64}$/u);
+    expect(second).toMatch(/^[a-f0-9]{64}$/u);
+    expect(first).not.toBe(second);
+    expect(first).not.toBe("local-host-e2e-worker-secret");
+    expect(second).not.toBe("local-host-e2e-worker-secret");
+  });
+
+  it("writes the secret only to a mode-0600 Edge env file", () => {
+    const directory = mkdtempSync(join(tmpdir(), "host-e2e-mode-test-"));
+    const secret = createWorkerSecret();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      const envFile = writeEdgeFunctionEnvironment(directory, secret);
+
+      expect(statSync(envFile).mode & 0o777).toBe(0o600);
+      expect(readFileSync(envFile, "utf8")).toContain(
+        `RECOGNITION_WORKER_SECRET=${secret}`,
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+    } finally {
+      log.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("forces the host harness to start its own Next server", () => {
+    const environment = createHostPlaywrightEnvironment({
+      apiUrl: "http://127.0.0.1:54321",
+      baseEnvironment: { HOST_E2E_REUSE_SERVER: "1" },
+      publishableKey: "publishable",
+      secretKey: "secret",
+      workerSecret: "worker",
+    });
+
+    expect(environment.HOST_E2E_REUSE_SERVER).toBe("0");
   });
 
   it("waits until the reset RPC appears in the PostgREST OpenAPI schema", async () => {

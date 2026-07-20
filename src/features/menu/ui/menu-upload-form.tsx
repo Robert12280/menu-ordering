@@ -53,6 +53,7 @@ interface RecognitionProgressResponse {
 }
 
 type UploadedPageState = Omit<UploadedMenuImage, "status"> & {
+  attempts: number;
   fileName: string;
   status: RecognitionStatus;
   history: RecognitionStatus[];
@@ -210,6 +211,7 @@ export function MenuUploadForm() {
               imageId: page.imageId,
               jobId: page.jobId,
               position: page.position,
+              attempts: page.attempts,
               fileName: previous?.fileName ?? `第 ${page.position + 1} 頁`,
               status: page.status,
               history: history.includes(page.status)
@@ -333,6 +335,7 @@ export function MenuUploadForm() {
           ...current,
           {
             ...uploaded,
+            attempts: 0,
             fileName: image.file.name,
             history: [uploaded.status],
           },
@@ -426,6 +429,8 @@ export function MenuUploadForm() {
                 <li
                   key={page.imageId}
                   data-testid={`recognition-page-${page.position + 1}`}
+                  data-status={page.status}
+                  data-attempt-count={page.attempts}
                 >
                   <span>{`第 ${page.position + 1} 頁：${page.fileName}`}</span>
                   <span aria-label={`第 ${page.position + 1} 頁目前狀態`}>

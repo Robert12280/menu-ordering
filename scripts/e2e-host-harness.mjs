@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WORKER_SECRET = "local-host-e2e-worker-secret";
 const PROJECT_ROOT = process.cwd();
 const SUPABASE_ENV = {
   ...process.env,
@@ -17,6 +17,38 @@ export function createEdgeFunctionEnvironment(workerSecret) {
     `RECOGNITION_WORKER_SECRET=${workerSecret}`,
     "",
   ].join("\n");
+}
+
+export function createWorkerSecret(randomBytesImpl = randomBytes) {
+  return randomBytesImpl(32).toString("hex");
+}
+
+export function writeEdgeFunctionEnvironment(directory, workerSecret) {
+  const envFile = join(directory, "edge.env");
+  writeFileSync(envFile, createEdgeFunctionEnvironment(workerSecret), {
+    flag: "wx",
+    mode: 0o600,
+  });
+  return envFile;
+}
+
+export function createHostPlaywrightEnvironment({
+  apiUrl,
+  baseEnvironment = process.env,
+  publishableKey,
+  secretKey,
+  workerSecret,
+}) {
+  return {
+    ...baseEnvironment,
+    HOST_E2E_REUSE_SERVER: "0",
+    NEXT_PUBLIC_SUPABASE_URL: apiUrl,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishableKey,
+    SUPABASE_SECRET_KEY: secretKey,
+    APP_INTERNAL_URL: "http://127.0.0.1:3000",
+    RECOGNITION_WORKER_SECRET: workerSecret,
+    MENU_EXTRACTOR: "fake",
+  };
 }
 
 export function parseSupabaseStatusEnv(output) {
@@ -267,11 +299,10 @@ async function main() {
     await waitForRpcSchema(status.API_URL, secretKey);
 
     temporaryDirectory = mkdtempSync(join(tmpdir(), "menu-host-e2e-"));
-    const functionEnvFile = join(temporaryDirectory, "edge.env");
-    writeFileSync(
-      functionEnvFile,
-      createEdgeFunctionEnvironment(WORKER_SECRET),
-      { mode: 0o600 },
+    const workerSecret = createWorkerSecret();
+    const functionEnvFile = writeEdgeFunctionEnvironment(
+      temporaryDirectory,
+      workerSecret,
     );
     functions = serveFunctions(functionEnvFile);
     await functions.ready;
@@ -286,15 +317,12 @@ async function main() {
         "--project=mobile-chrome",
       ],
       {
-        env: {
-          ...process.env,
-          NEXT_PUBLIC_SUPABASE_URL: status.API_URL,
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-          SUPABASE_SECRET_KEY: secretKey,
-          APP_INTERNAL_URL: "http://127.0.0.1:3000",
-          RECOGNITION_WORKER_SECRET: WORKER_SECRET,
-          MENU_EXTRACTOR: "fake",
-        },
+        env: createHostPlaywrightEnvironment({
+          apiUrl: status.API_URL,
+          publishableKey,
+          secretKey,
+          workerSecret,
+        }),
       },
     );
   }, cleanup);

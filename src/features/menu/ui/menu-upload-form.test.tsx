@@ -313,6 +313,76 @@ describe("MenuUploadForm", () => {
     ).toHaveAttribute("href", "/rooms/room-id/review");
   });
 
+  it("exposes only safe failed progress metadata for fail-fast E2E checks", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ roomId: "room-id" }), { status: 201 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            signedUpload: {
+              path: "room-id/image-id",
+              token: "signed-token",
+            },
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            imageId: "image-id",
+            jobId: "job-id",
+            position: 0,
+            status: "queued",
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            roomId: "room-id",
+            pages: [
+              {
+                imageId: "image-id",
+                jobId: "job-id",
+                position: 0,
+                status: "failed",
+                attempts: 3,
+              },
+            ],
+            allTerminal: true,
+            reviewReady: true,
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<MenuUploadForm />);
+
+    await user.upload(
+      screen.getByLabelText("選擇菜單圖片"),
+      pngFile("failed.png"),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "建立房間並上傳" }),
+    );
+
+    const page = await screen.findByTestId("recognition-page-1");
+    expect(await within(page).findByText("failed")).toBeVisible();
+    expect(page).toHaveAttribute("data-status", "failed");
+    expect(page).toHaveAttribute("data-attempt-count", "3");
+    expect(page).not.toHaveAttribute("data-code");
+    expect(page).not.toHaveAttribute("data-message");
+    expect(page).not.toHaveAttribute("data-path");
+    expect(page).not.toHaveAttribute("data-token");
+  });
+
   it("aborts the reservation when the signed upload transport fails", async () => {
     const fetchMock = vi
       .fn()

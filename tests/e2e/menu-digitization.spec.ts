@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForRecognitionCompletion } from "../support/recognition-progress-wait";
 import { mockMenuImages } from "./fixtures/mock-recognition";
 
 test.setTimeout(120_000);
@@ -59,8 +60,21 @@ test("host digitizes two menu pages, repairs the draft, and reloads the open sna
 
   await expect(pageOne).toContainText("queued", { timeout: 30_000 });
   await expect(pageTwo).toContainText("queued", { timeout: 30_000 });
-  await expect(pageOne).toContainText("completed", { timeout: 60_000 });
-  await expect(pageTwo).toContainText("completed", { timeout: 60_000 });
+  await Promise.all(
+    [pageOne, pageTwo].map((pageProgress, index) =>
+      waitForRecognitionCompletion({
+        pageNumber: index + 1,
+        timeoutMs: 60_000,
+        read: async () => {
+          const [status, attemptCount] = await Promise.all([
+            pageProgress.getAttribute("data-status"),
+            pageProgress.getAttribute("data-attempt-count"),
+          ]);
+          return { status, attemptCount };
+        },
+      }),
+    ),
+  );
 
   await progress.getByRole("link", { name: "檢查辨識結果" }).click();
   await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]+\/review$/u, {
