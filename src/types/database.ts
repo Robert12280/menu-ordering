@@ -313,6 +313,224 @@ export type Database = {
           },
         ]
       }
+      order_line_options: {
+        Row: {
+          created_at: string
+          option_group_id: string
+          option_id: string
+          order_line_id: string
+          room_id: string
+        }
+        Insert: {
+          created_at?: string
+          option_group_id: string
+          option_id: string
+          order_line_id: string
+          room_id: string
+        }
+        Update: {
+          created_at?: string
+          option_group_id?: string
+          option_id?: string
+          order_line_id?: string
+          room_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_line_options_room_group_fkey"
+            columns: ["room_id", "option_group_id"]
+            isOneToOne: false
+            referencedRelation: "option_groups"
+            referencedColumns: ["room_id", "id"]
+          },
+          {
+            foreignKeyName: "order_line_options_room_group_option_fkey"
+            columns: ["room_id", "option_group_id", "option_id"]
+            isOneToOne: false
+            referencedRelation: "menu_options"
+            referencedColumns: ["room_id", "option_group_id", "id"]
+          },
+          {
+            foreignKeyName: "order_line_options_room_line_fkey"
+            columns: ["room_id", "order_line_id"]
+            isOneToOne: false
+            referencedRelation: "order_lines"
+            referencedColumns: ["room_id", "id"]
+          },
+        ]
+      }
+      order_lines: {
+        Row: {
+          created_at: string
+          id: string
+          item_id: string
+          option_signature: string
+          participant_id: string
+          quantity: number
+          room_id: string
+          unit_price_twd: number
+          updated_at: string
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          item_id: string
+          option_signature: string
+          participant_id: string
+          quantity: number
+          room_id: string
+          unit_price_twd: number
+          updated_at?: string
+          version?: number
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          item_id?: string
+          option_signature?: string
+          participant_id?: string
+          quantity?: number
+          room_id?: string
+          unit_price_twd?: number
+          updated_at?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_lines_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_lines_room_item_fkey"
+            columns: ["room_id", "item_id"]
+            isOneToOne: false
+            referencedRelation: "menu_items"
+            referencedColumns: ["room_id", "id"]
+          },
+          {
+            foreignKeyName: "order_lines_room_participant_fkey"
+            columns: ["room_id", "participant_id"]
+            isOneToOne: false
+            referencedRelation: "participants"
+            referencedColumns: ["room_id", "id"]
+          },
+        ]
+      }
+      order_mutations: {
+        Row: {
+          created_at: string
+          kind: string
+          mutation_id: string
+          participant_id: string
+          request_hash: string
+          result: Json
+          room_id: string
+          status: string
+        }
+        Insert: {
+          created_at?: string
+          kind: string
+          mutation_id: string
+          participant_id: string
+          request_hash: string
+          result: Json
+          room_id: string
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          kind?: string
+          mutation_id?: string
+          participant_id?: string
+          request_hash?: string
+          result?: Json
+          room_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_mutations_room_participant_fkey"
+            columns: ["room_id", "participant_id"]
+            isOneToOne: false
+            referencedRelation: "participants"
+            referencedColumns: ["room_id", "id"]
+          },
+        ]
+      }
+      participants: {
+        Row: {
+          created_at: string
+          id: string
+          nickname: string
+          nickname_key: string
+          role: string
+          room_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          nickname: string
+          nickname_key: string
+          role: string
+          room_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          nickname?: string
+          nickname_key?: string
+          role?: string
+          room_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "participants_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      published_menu_snapshots: {
+        Row: {
+          menu_version: number
+          published_at: string
+          room_id: string
+          snapshot: Json
+        }
+        Insert: {
+          menu_version: number
+          published_at?: string
+          room_id: string
+          snapshot: Json
+        }
+        Update: {
+          menu_version?: number
+          published_at?: string
+          room_id?: string
+          snapshot?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "published_menu_snapshots_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       recognition_jobs: {
         Row: {
           attempt_count: number
@@ -379,32 +597,48 @@ export type Database = {
           },
         ]
       }
-      published_menu_snapshots: {
+      room_notices: {
         Row: {
-          menu_version: number
-          published_at: string
+          affected_participant_id: string | null
+          created_at: string
+          id: string
+          notice_type: string
+          payload: Json
+          read_at: string | null
           room_id: string
-          snapshot: Json
         }
         Insert: {
-          menu_version: number
-          published_at?: string
+          affected_participant_id?: string | null
+          created_at?: string
+          id?: string
+          notice_type: string
+          payload?: Json
+          read_at?: string | null
           room_id: string
-          snapshot: Json
         }
         Update: {
-          menu_version?: number
-          published_at?: string
+          affected_participant_id?: string | null
+          created_at?: string
+          id?: string
+          notice_type?: string
+          payload?: Json
+          read_at?: string | null
           room_id?: string
-          snapshot?: Json
         }
         Relationships: [
           {
-            foreignKeyName: "published_menu_snapshots_room_id_fkey"
+            foreignKeyName: "room_notices_room_id_fkey"
             columns: ["room_id"]
             isOneToOne: false
             referencedRelation: "rooms"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_notices_room_participant_fkey"
+            columns: ["room_id", "affected_participant_id"]
+            isOneToOne: false
+            referencedRelation: "participants"
+            referencedColumns: ["room_id", "id"]
           },
         ]
       }
@@ -462,23 +696,27 @@ export type Database = {
     }
     Functions: {
       abort_menu_image_upload: {
+        Args: { p_host_user_id: string; p_image_id: string; p_room_id: string }
+        Returns: boolean
+      }
+      assert_menu_draft_payload: {
         Args: {
-          p_host_user_id: string
-          p_image_id: string
+          p_categories: Json
+          p_resolved_warnings: Json
           p_room_id: string
         }
-        Returns: boolean
+        Returns: undefined
       }
       claim_recognition_job: {
         Args: { p_job_id: string }
         Returns: {
-          attempt_count: number | null
-          image_id: string | null
-          job_id: string | null
+          attempt_count: number
+          image_id: string
+          job_id: string
           outcome: string
-          processing_token: string | null
-          room_id: string | null
-          storage_path: string | null
+          processing_token: string
+          room_id: string
+          storage_path: string
         }[]
       }
       complete_recognition_job: {
@@ -508,6 +746,16 @@ export type Database = {
         }[]
       }
       create_room: { Args: never; Returns: string }
+      current_participant_id: { Args: { p_room_id: string }; Returns: string }
+      delete_order_line: {
+        Args: {
+          p_expected_version: number
+          p_mutation_id: string
+          p_order_line_id: string
+          p_room_id: string
+        }
+        Returns: Json
+      }
       delete_recognition_queue_message: {
         Args: { p_msg_id: number }
         Returns: boolean
@@ -522,30 +770,43 @@ export type Database = {
         }
         Returns: string
       }
+      get_published_menu_snapshot: {
+        Args: { p_room_id: string }
+        Returns: Json
+      }
+      is_room_host: { Args: { p_room_id: string }; Returns: boolean }
+      is_room_member: { Args: { p_room_id: string }; Returns: boolean }
+      join_room: {
+        Args: {
+          p_invite_token: string
+          p_nickname: string
+          p_nickname_key: string
+          p_room_code: string
+        }
+        Returns: {
+          participant_id: string
+          room_id: string
+        }[]
+      }
       list_recognition_pages: {
         Args: { p_room_id: string }
         Returns: {
           job_id: string
           position: number
-          raw_result: Json | null
+          raw_result: Json
           status: string
         }[]
       }
-      get_published_menu_snapshot: {
-        Args: { p_room_id: string }
+      lock_room: {
+        Args: { p_expected_version: number; p_room_id: string }
         Returns: Json
       }
       menu_draft_document: { Args: { p_room_id: string }; Returns: Json }
       menu_snapshot_document: { Args: { p_room_id: string }; Returns: Json }
       prepare_menu_image_upload: {
-        Args: {
-          p_host_user_id: string
-          p_image_id: string
-          p_room_id: string
-        }
+        Args: { p_host_user_id: string; p_image_id: string; p_room_id: string }
         Returns: string
       }
-      publish_room: { Args: { p_room_id: string }; Returns: string }
       publish_menu_snapshot: {
         Args: {
           p_expected_version: number
@@ -554,6 +815,7 @@ export type Database = {
         }
         Returns: Json
       }
+      publish_room: { Args: { p_room_id: string }; Returns: string }
       read_recognition_queue: {
         Args: never
         Returns: {
@@ -565,6 +827,7 @@ export type Database = {
         Args: { p_merged_result: Json; p_room_id: string }
         Returns: undefined
       }
+      room_snapshot: { Args: { p_room_id: string }; Returns: Json }
       rotate_room_invite: { Args: { p_room_id: string }; Returns: string }
       rotate_room_invite_for_host: {
         Args: { p_host_user_id: string; p_room_id: string }
@@ -576,6 +839,17 @@ export type Database = {
           p_expected_version: number
           p_host_user_id: string
           p_resolved_warnings: Json
+          p_room_id: string
+        }
+        Returns: Json
+      }
+      upsert_order_line: {
+        Args: {
+          p_expected_version: number
+          p_item_id: string
+          p_mutation_id: string
+          p_option_ids: string[]
+          p_quantity: number
           p_room_id: string
         }
         Returns: Json
