@@ -778,6 +778,7 @@ export type Database = {
       is_room_member: { Args: { p_room_id: string }; Returns: boolean }
       join_room: {
         Args: {
+          p_user_id: string
           p_invite_token: string
           p_nickname: string
           p_nickname_key: string

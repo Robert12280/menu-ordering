@@ -1,6 +1,6 @@
 begin;
 
-select plan(132);
+select plan(133);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -9,8 +9,18 @@ select has_table('public', 'order_mutations', 'order_mutations exists');
 select has_table('public', 'room_notices', 'room_notices exists');
 
 select has_function(
-  'public', 'join_room', array['text', 'text', 'text', 'text'],
-  'authenticated room join RPC exists'
+  'public', 'join_room', array['uuid', 'text', 'text', 'text', 'text'],
+  'service-only room join RPC exists'
+);
+select ok(
+  pg_catalog.to_regprocedure('public.join_room(text,text,text,text)') is null,
+  'the old authenticated join RPC signature is absent'
+);
+select throws_ok(
+  $$select * from public.join_room(null, null, null, null)$$,
+  '42883',
+  'function public.join_room(unknown, unknown, unknown, unknown) does not exist',
+  'the old four-argument join RPC cannot be called'
 );
 select has_function(
   'public', 'room_snapshot', array['uuid'],
@@ -85,7 +95,7 @@ select ok(
     select prosecdef
     from pg_catalog.pg_proc
     where oid = pg_catalog.to_regprocedure(
-      'public.join_room(text,text,text,text)'
+      'public.join_room(uuid,text,text,text,text)'
     )
   ), false),
   'join RPC is security definer'
@@ -133,7 +143,7 @@ select ok(
       and bool_and(proconfig = array['search_path=""']::text[])
     from pg_catalog.pg_proc
     where oid in (
-      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
+      pg_catalog.to_regprocedure('public.join_room(uuid,text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -167,13 +177,12 @@ select ok(
 
 select ok(
   (
-    select count(*) = 5
+    select count(*) = 4
       and bool_and(pg_catalog.has_function_privilege(
         'authenticated', pg_proc.oid, 'execute'
       ))
     from pg_catalog.pg_proc
     where oid in (
-      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -184,7 +193,29 @@ select ok(
       pg_catalog.to_regprocedure('public.lock_room(uuid,bigint)')
     )
   ),
-  'authenticated may execute only the collaborative public RPC boundary'
+  'authenticated may execute the member-scoped collaborative RPC boundary'
+);
+
+select ok(
+  coalesce((
+    select pg_catalog.has_function_privilege(
+        'service_role', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'authenticated', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'anon', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'public', pg_proc.oid, 'execute'
+      )
+    from pg_catalog.pg_proc
+    where oid = pg_catalog.to_regprocedure(
+      'public.join_room(uuid,text,text,text,text)'
+    )
+  ), false),
+  'only service_role may execute the join RPC'
 );
 
 select ok(
@@ -198,7 +229,7 @@ select ok(
       )
     from pg_catalog.pg_proc
     where oid in (
-      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
+      pg_catalog.to_regprocedure('public.join_room(uuid,text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -424,109 +455,66 @@ insert into public.participants (
   'host'
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'c8000000-0000-4000-8000-000000000008',
-  true
-);
+set local role service_role;
 select lives_ok(
-  $$
-    select *
-    from public.join_room(null, '👨‍👩‍👧‍👦', '👨‍👩‍👧‍👦', 'UNCD22')
-  $$,
-  'one family-emoji ZWJ grapheme is accepted'
+  $$select * from public.join_room(
+    'ca000000-0000-4000-8000-00000000000a', null, '✈️', '✈️', 'UNCD22'
+  )$$,
+  'emoji plus a variation selector remains visible'
 );
 
-select set_config(
-  'request.jwt.claim.sub',
-  'c9000000-0000-4000-8000-000000000009',
-  true
-);
 select lives_ok(
   format(
-    'select * from public.join_room(null, %L, %L, %L)',
-    repeat('👨‍👩‍👧‍👦', 20),
-    repeat('👨‍👩‍👧‍👦', 20),
-    'UNCD22'
-  ),
-  'twenty family-emoji ZWJ graphemes are accepted'
-);
-
-select set_config(
-  'request.jwt.claim.sub',
-  'ca000000-0000-4000-8000-00000000000a',
-  true
-);
-select lives_ok(
-  $$select * from public.join_room(null, '✈️', '✈️', 'UNCD22')$$,
-  'an emoji variation-selector grapheme is accepted'
-);
-
-select set_config(
-  'request.jwt.claim.sub',
-  'cb000000-0000-4000-8000-00000000000b',
-  true
-);
-select lives_ok(
-  format(
-    'select * from public.join_room(null, %L, %L, %L)',
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'cb000000-0000-4000-8000-00000000000b',
     'A' || repeat('️', 511),
     'a' || repeat('️', 511),
     'UNCD22'
   ),
-  'a visible grapheme at the 512 UTF-16 code-unit transport bound is accepted'
+  'a visible nickname at the 512 UTF-16 code-unit transport bound is accepted'
 );
 
-select set_config(
-  'request.jwt.claim.sub',
-  'c4000000-0000-4000-8000-000000000004',
-  true
-);
 select throws_ok(
   format(
-    'select * from public.join_room(null, %L, %L, %L)',
-    repeat('👨‍👩‍👧‍👦', 21),
-    repeat('👨‍👩‍👧‍👦', 21),
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    repeat(' ', 512) || 'A',
+    'a',
     'UNCD22'
   ),
   'P1004',
   'invalid credential',
-  'twenty-one family-emoji graphemes exceed the nickname boundary'
+  'raw nickname input over 512 UTF-16 code units is rejected before trimming'
 );
-select set_config(
-  'request.jwt.claim.sub',
-  'cf000000-0000-4000-8000-00000000000f',
-  true
-);
-select lives_ok(
-  format(
-    'select * from public.join_room(null, %L, %L, %L)',
-    repeat('A‍', 19) || 'A',
-    repeat('a‍', 19) || 'a',
-    'UNCD22'
-  ),
-  'twenty non-emoji graphemes separated by ZWJ are accepted'
-);
-select set_config(
-  'request.jwt.claim.sub',
-  'c4000000-0000-4000-8000-000000000004',
-  true
-);
+
 select throws_ok(
   format(
-    'select * from public.join_room(null, %L, %L, %L)',
-    repeat('A‍', 20) || 'A',
-    repeat('a‍', 20) || 'a',
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    'Amy',
+    repeat(' ', 2048) || 'amy',
     'UNCD22'
   ),
   'P1004',
   'invalid credential',
-  'ZWJ cannot hide a twenty-first non-emoji grapheme'
+  'raw supplied nickname key over 2048 UTF-16 code units is rejected before normalization'
 );
 select throws_ok(
   format(
-    'select * from public.join_room(null, %L, %L, %L)',
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    'Amy',
+    repeat('界', 1366),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'raw supplied nickname key over 4096 bytes is rejected before normalization'
+);
+select throws_ok(
+  format(
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
     'A' || repeat('️', 512),
     'a' || repeat('️', 512),
     'UNCD22'
@@ -536,55 +524,66 @@ select throws_ok(
   'a nickname over 512 UTF-16 code units is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(null, '️', '️', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, '️', '️', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a variation-selector-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(null, '‍', '‍', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, '‍', '‍', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a ZWJ-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(null, '​', '​', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, '​', '​', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a ZERO WIDTH SPACE-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(null, '⁠', '⁠', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, '⁠', '⁠', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a WORD JOINER-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(null, '⁦Amy', '⁦amy', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, '⁦Amy', '⁦amy', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a leading bidi isolate is rejected beside visible text'
 );
 select throws_ok(
-  $$select * from public.join_room(null, 'Am‮y', 'am‮y', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Am‮y', 'am‮y', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'an embedded bidi override is rejected beside visible text'
 );
 select throws_ok(
-  $$select * from public.join_room(null, 'Amy؜', 'amy؜', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Amy؜', 'amy؜', 'UNCD22'
+  )$$,
   'P1004',
   'invalid credential',
   'a trailing bidi mark is rejected beside visible text'
 );
 
-select set_config(
-  'request.jwt.claim.sub',
-  'cc000000-0000-4000-8000-00000000000c',
-  true
-);
 select lives_ok(
-  $$select * from public.join_room(null, 'Ａｍｙ', 'amy', 'UNCD22')$$,
+  $$select * from public.join_room(
+    'cc000000-0000-4000-8000-00000000000c', null, 'Ａｍｙ', 'amy', 'UNCD22'
+  )$$,
   'a supplied key matching NFKC plus lowercase normalization is accepted'
 );
 reset role;
@@ -598,15 +597,11 @@ select ok(
   'nickname display and NFKC/lower collision key stay consistent with C1'
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'cd000000-0000-4000-8000-00000000000d',
-  true
-);
+set local role service_role;
 select lives_ok(
   format(
-    'select * from public.join_room(null, %L, %L, %L)',
+    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'cd000000-0000-4000-8000-00000000000d',
     'ﷺ' || repeat('️', 511),
     normalize('ﷺ', NFKC) || repeat('️', 511),
     'UNCD22'
@@ -652,17 +647,18 @@ select set_config(
   true
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'c2000000-0000-4000-8000-000000000002',
-  true
-);
+set local role service_role;
 select set_config(
   'test.guest_a_participant_id',
   (
     select participant_id::text
-    from public.join_room('join-token-secret', ' Alice ', 'alice', null)
+    from public.join_room(
+      'c2000000-0000-4000-8000-000000000002',
+      'join-token-secret',
+      ' Alice ',
+      'alice',
+      null
+    )
   ),
   true
 );
@@ -690,16 +686,17 @@ select ok(
   'the raw invite token is verified by digest and never persisted'
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'c2000000-0000-4000-8000-000000000002',
-  true
-);
+set local role service_role;
 select results_eq(
   $$
     select room_id, participant_id
-    from public.join_room('join-token-secret', 'Alice', 'alice', null)
+    from public.join_room(
+      'c2000000-0000-4000-8000-000000000002',
+      'join-token-secret',
+      'Alice',
+      'alice',
+      null
+    )
   $$,
   format(
     $$ values (%L::uuid, %L::uuid) $$,
@@ -710,15 +707,11 @@ select results_eq(
 );
 
 select set_config(
-  'request.jwt.claim.sub',
-  'c3000000-0000-4000-8000-000000000003',
-  true
-);
-select set_config(
   'test.guest_b_participant_id',
   (
     select participant_id::text
     from public.join_room(
+      'c3000000-0000-4000-8000-000000000003',
       null,
       'Bob',
       'bob',
@@ -727,6 +720,7 @@ select set_config(
   ),
   true
 );
+reset role;
 select ok(
   (
     select room_id = current_setting('test.join_room_id')::uuid
@@ -737,13 +731,11 @@ select ok(
   'join by normalized room code succeeds'
 );
 
-select set_config(
-  'request.jwt.claim.sub',
-  'c4000000-0000-4000-8000-000000000004',
-  true
-);
+set local role service_role;
 select throws_ok(
-  $$select * from public.join_room(null, 'Carol', 'carol', null)$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'carol', null
+  )$$,
   'P1004',
   'invalid credential',
   'join requires one credential instead of none'
@@ -752,6 +744,7 @@ select throws_ok(
   format(
     $$
       select * from public.join_room(
+        'c4000000-0000-4000-8000-000000000004',
         'join-token-secret', 'Carol', 'carol', %L
       )
     $$,
@@ -763,7 +756,9 @@ select throws_ok(
 );
 select throws_ok(
   format(
-    $$select * from public.join_room(null, 'Carol', 'not-carol', %L)$$,
+    $$select * from public.join_room(
+      'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'not-carol', %L
+    )$$,
     current_setting('test.join_room_code')
   ),
   'P1004',
@@ -771,14 +766,18 @@ select throws_ok(
   'join independently rejects a mismatched nickname key'
 );
 select throws_ok(
-  $$select * from public.join_room(null, 'Carol', 'carol', 'IIIIII')$$,
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'carol', 'IIIIII'
+  )$$,
   'P1004',
   'invalid credential',
   'join returns the fixed invalid-credential contract for an invalid code'
 );
 select throws_ok(
   format(
-    $$select * from public.join_room(null, 'ALICE', 'alice', %L)$$,
+    $$select * from public.join_room(
+      'c4000000-0000-4000-8000-000000000004', null, 'ALICE', 'alice', %L
+    )$$,
     current_setting('test.join_room_code')
   ),
   'P1001',
@@ -806,14 +805,15 @@ insert into public.participants (
   'host'
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'c5000000-0000-4000-8000-000000000005',
-  true
-);
+set local role service_role;
 select throws_ok(
-  $$select * from public.join_room('draft-token-secret', 'Dana', 'dana', null)$$,
+  $$select * from public.join_room(
+    'c5000000-0000-4000-8000-000000000005',
+    'draft-token-secret',
+    'Dana',
+    'dana',
+    null
+  )$$,
   'P1003',
   'room unavailable',
   'a non-open room returns the fixed unavailable contract for a new member'
@@ -841,22 +841,18 @@ select set_config(
   true
 );
 
-set local role authenticated;
+set local role service_role;
 do $fill_capacity$
 declare
   user_number integer;
 begin
   for user_number in 1..19 loop
-    perform set_config(
-      'request.jwt.claim.sub',
+    perform *
+    from public.join_room(
       (
         'f1000000-0000-4000-8000-'
         || lpad(user_number::text, 12, '0')
-      ),
-      true
-    );
-    perform *
-    from public.join_room(
+      )::uuid,
       null,
       'Guest ' || user_number,
       'guest ' || user_number,
@@ -877,15 +873,12 @@ select is(
   'the twentieth participant is accepted atomically'
 );
 
-set local role authenticated;
-select set_config(
-  'request.jwt.claim.sub',
-  'f1000000-0000-4000-8000-000000000020',
-  true
-);
+set local role service_role;
 select throws_ok(
   format(
-    $$select * from public.join_room(null, 'Guest 20', 'guest 20', %L)$$,
+    $$select * from public.join_room(
+      'f1000000-0000-4000-8000-000000000020', null, 'Guest 20', 'guest 20', %L
+    )$$,
     current_setting('test.capacity_room_code')
   ),
   'P1002',
@@ -2263,6 +2256,7 @@ values
   );
 
 create function public.c2_join_probe(
+  p_user_id uuid,
   p_code text,
   p_nickname text,
   p_nickname_key text
@@ -2276,7 +2270,13 @@ declare
 begin
   select participant_id
   into joined_participant_id
-  from public.join_room(null, p_nickname, p_nickname_key, p_code);
+  from public.join_room(
+    p_user_id,
+    null,
+    p_nickname,
+    p_nickname_key,
+    p_code
+  );
   return 'joined:' || joined_participant_id::text;
 exception when others then
   return sqlstate || ':' || sqlerrm;
@@ -2367,18 +2367,10 @@ begin
       for update$$
   ) as gate(locked integer);
 
-  perform extensions.dblink_exec('c2_join_a', 'set role authenticated');
-  perform extensions.dblink_exec(
-    'c2_join_a',
-    $$set request.jwt.claim.sub = 'b1000000-0000-4000-8000-000000000001'$$
-  );
+  perform extensions.dblink_exec('c2_join_a', 'set role service_role');
   perform extensions.dblink_exec('c2_join_a', $$set statement_timeout = '8s'$$);
   perform extensions.dblink_exec('c2_join_a', $$set lock_timeout = '7s'$$);
-  perform extensions.dblink_exec('c2_join_b', 'set role authenticated');
-  perform extensions.dblink_exec(
-    'c2_join_b',
-    $$set request.jwt.claim.sub = 'b2000000-0000-4000-8000-000000000002'$$
-  );
+  perform extensions.dblink_exec('c2_join_b', 'set role service_role');
   perform extensions.dblink_exec('c2_join_b', $$set statement_timeout = '8s'$$);
   perform extensions.dblink_exec('c2_join_b', $$set lock_timeout = '7s'$$);
   select pid into first_pid
@@ -2388,14 +2380,24 @@ begin
 
   perform extensions.dblink_send_query(
     'c2_join_a',
-    $$select public.c2_join_probe('RACE22', 'Candidate A', 'candidate a')$$
+    $$select public.c2_join_probe(
+      'b1000000-0000-4000-8000-000000000001',
+      'RACE22',
+      'Candidate A',
+      'candidate a'
+    )$$
   );
   if not pg_temp.c2_waiting_for_lock(first_pid) then
     raise exception 'first join did not wait for the room lock';
   end if;
   perform extensions.dblink_send_query(
     'c2_join_b',
-    $$select public.c2_join_probe('RACE22', 'Candidate B', 'candidate b')$$
+    $$select public.c2_join_probe(
+      'b2000000-0000-4000-8000-000000000002',
+      'RACE22',
+      'Candidate B',
+      'candidate b'
+    )$$
   );
   if not pg_temp.c2_waiting_for_lock(second_pid) then
     raise exception 'second join did not wait for the room lock';
@@ -2800,7 +2802,7 @@ select ok(
   'deleting a host user cascades its room and all collaborative rows without orphans'
 );
 
-drop function public.c2_join_probe(text, text, text);
+drop function public.c2_join_probe(uuid, text, text, text);
 drop function public.c2_order_probe(uuid, uuid, uuid);
 drop function public.c2_lock_probe(uuid);
 delete from realtime.messages

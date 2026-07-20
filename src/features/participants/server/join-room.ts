@@ -2,7 +2,10 @@ import {
   NicknameValidationError,
   normalizeNickname,
 } from "../domain/nickname";
-import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
+import {
+  createServiceRoleSupabaseClient,
+  createUserScopedSupabaseClient,
+} from "@/lib/supabase/server";
 
 const ROOM_CODE_PATTERN = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u;
 const INVITE_TOKEN_PATTERN = /^[0-9a-f]{32}$/u;
@@ -44,6 +47,7 @@ interface JoinRoomRpcArguments {
   p_nickname: string;
   p_nickname_key: string;
   p_room_code: string | null;
+  p_user_id: string;
 }
 
 interface JoinRoomRpcRow {
@@ -56,11 +60,14 @@ interface JoinRoomRpcError {
   message?: string;
 }
 
-export interface JoinRoomClient {
+export interface JoinRoomAuthClient {
   auth: {
     getUser(): Promise<AuthResult>;
     signInAnonymously(): Promise<AuthResult>;
   };
+}
+
+export interface JoinRoomRpcClient {
   rpc(
     functionName: "join_room",
     arguments_: JoinRoomRpcArguments,
@@ -114,14 +121,12 @@ function mapRpcError(error: JoinRoomRpcError): JoinRoomError {
   return new JoinRoomError(mapping[error.code ?? ""] ?? "join_failed");
 }
 
-async function defaultJoinRoomClient(): Promise<JoinRoomClient> {
-  const client = await createUserScopedSupabaseClient();
-  return client as unknown as JoinRoomClient;
-}
-
 export async function joinRoom(
   input: JoinRoomInput,
-  dependencies: { client?: JoinRoomClient } = {},
+  dependencies: {
+    authClient?: JoinRoomAuthClient;
+    rpcClient?: JoinRoomRpcClient;
+  } = {},
 ): Promise<JoinedRoom> {
   const credential = normalizedCredential(input);
   let nickname;
@@ -134,13 +139,15 @@ export async function joinRoom(
     throw error;
   }
 
-  const client = dependencies.client ?? (await defaultJoinRoomClient());
+  const authClient =
+    dependencies.authClient ??
+    ((await createUserScopedSupabaseClient()) as unknown as JoinRoomAuthClient);
   let currentUser: AuthUser | null;
   try {
-    const current = await client.auth.getUser();
+    const current = await authClient.auth.getUser();
     currentUser = current.data.user;
     if (!currentUser) {
-      const signedIn = await client.auth.signInAnonymously();
+      const signedIn = await authClient.auth.signInAnonymously();
       if (signedIn.error || !signedIn.data.user) {
         throw new JoinRoomError("auth_failed");
       }
@@ -152,13 +159,17 @@ export async function joinRoom(
   }
   if (!currentUser) throw new JoinRoomError("auth_failed");
 
-  let rpcResult: Awaited<ReturnType<JoinRoomClient["rpc"]>>;
+  const rpcClient =
+    dependencies.rpcClient ??
+    (createServiceRoleSupabaseClient() as unknown as JoinRoomRpcClient);
+  let rpcResult: Awaited<ReturnType<JoinRoomRpcClient["rpc"]>>;
   try {
-    rpcResult = await client.rpc("join_room", {
+    rpcResult = await rpcClient.rpc("join_room", {
       p_invite_token: credential.inviteToken,
       p_nickname: nickname.display,
       p_nickname_key: nickname.key,
       p_room_code: credential.roomCode,
+      p_user_id: currentUser.id,
     });
   } catch {
     throw new JoinRoomError("join_failed");

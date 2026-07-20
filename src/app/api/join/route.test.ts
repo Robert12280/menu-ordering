@@ -68,6 +68,15 @@ describe("POST /api/join", () => {
       "invalid_join_request",
     ],
     [{ nickname: "小美", roomCode: "2AB3CD", role: "host" }, 400, "invalid_join_request"],
+    [
+      {
+        nickname: "小美",
+        roomCode: "2AB3CD",
+        p_user_id: "attacker-controlled-id",
+      },
+      400,
+      "invalid_join_request",
+    ],
     [{ nickname: "小美", roomCode: "ABC1EF" }, 400, "invalid_join_request"],
     [{ nickname: "小美", inviteToken: "too-short" }, 400, "invalid_join_request"],
   ] as const)("rejects a non-exact join schema", async (body, status, code) => {

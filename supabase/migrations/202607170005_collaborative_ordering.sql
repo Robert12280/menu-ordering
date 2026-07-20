@@ -12,16 +12,9 @@ declare
   normalized_key text;
   codepoint_text text;
   codepoint_value integer;
-  utf16_code_units integer := 0;
-  grapheme_count integer := 0;
-  visible_base_found boolean := false;
-  join_next_base boolean := false;
-  previous_base_is_extended_pictographic boolean := false;
-  regional_indicator_run integer := 0;
+  visible_codepoint_found boolean := false;
   is_variation_selector boolean;
-  is_combining_mark boolean;
   is_default_ignorable boolean;
-  is_extended_pictographic boolean;
 begin
   normalized_display := pg_catalog.btrim(pg_catalog.regexp_replace(
     p_input, '[[:space:]]+', ' ', 'g'
@@ -36,10 +29,6 @@ begin
       normalized_display, codepoint_index, 1
     );
     codepoint_value := pg_catalog.ascii(codepoint_text);
-    utf16_code_units := utf16_code_units + case
-      when codepoint_value > 65535 then 2
-      else 1
-    end;
 
     if codepoint_value = 1564
       or codepoint_value between 8206 and 8207
@@ -74,120 +63,14 @@ begin
       raise exception using errcode = 'P1004', message = 'invalid credential';
     end if;
 
-    if codepoint_value = 32 then
-      grapheme_count := grapheme_count + 1;
-      join_next_base := false;
-      previous_base_is_extended_pictographic := false;
-      regional_indicator_run := 0;
-      continue;
+    if codepoint_value <> 32
+      and codepoint_value <> 8205
+      and not is_variation_selector then
+      visible_codepoint_found := true;
     end if;
-
-    if codepoint_value = 8205 then
-      join_next_base := previous_base_is_extended_pictographic;
-      regional_indicator_run := 0;
-      continue;
-    end if;
-
-    if is_variation_selector then
-      continue;
-    end if;
-
-    is_combining_mark := codepoint_value between 768 and 879
-      or codepoint_value between 1155 and 1161
-      or codepoint_value between 1425 and 1469
-      or codepoint_value = 1471
-      or codepoint_value between 1473 and 1474
-      or codepoint_value between 1476 and 1477
-      or codepoint_value = 1479
-      or codepoint_value between 1552 and 1562
-      or codepoint_value between 1611 and 1631
-      or codepoint_value = 1648
-      or codepoint_value between 1750 and 1756
-      or codepoint_value between 1759 and 1764
-      or codepoint_value between 1767 and 1768
-      or codepoint_value between 1770 and 1773
-      or codepoint_value between 7616 and 7679
-      or codepoint_value between 8400 and 8447
-      or codepoint_value between 65056 and 65071
-      or codepoint_value between 127995 and 127999;
-
-    visible_base_found := true;
-
-    if is_combining_mark and grapheme_count > 0 then
-      continue;
-    end if;
-
-    if codepoint_value between 127462 and 127487 then
-      regional_indicator_run := regional_indicator_run + 1;
-      if regional_indicator_run % 2 = 1 and not join_next_base then
-        grapheme_count := grapheme_count + 1;
-      end if;
-      join_next_base := false;
-      previous_base_is_extended_pictographic := false;
-      continue;
-    end if;
-
-    regional_indicator_run := 0;
-    is_extended_pictographic := codepoint_value in (
-        169, 174, 8252, 8265, 8482, 8505, 9000, 9096, 9167,
-        9410, 9654, 9664, 10004, 10006, 10013, 10017, 10024,
-        10052, 10055, 10060, 10062, 10071, 10145, 10160,
-        10175, 11088, 11093, 12336, 12349, 127279, 127374,
-        127514, 127535
-      )
-      or codepoint_value between 8596 and 8601
-      or codepoint_value between 8617 and 8618
-      or codepoint_value between 8986 and 8987
-      or codepoint_value between 9193 and 9203
-      or codepoint_value between 9208 and 9210
-      or codepoint_value between 9642 and 9643
-      or codepoint_value between 9723 and 9726
-      or codepoint_value between 9728 and 9733
-      or codepoint_value between 9735 and 9746
-      or codepoint_value between 9748 and 9861
-      or codepoint_value between 9872 and 9989
-      or codepoint_value between 9992 and 10002
-      or codepoint_value between 10035 and 10036
-      or codepoint_value between 10067 and 10069
-      or codepoint_value between 10083 and 10087
-      or codepoint_value between 10133 and 10135
-      or codepoint_value between 10548 and 10549
-      or codepoint_value between 11013 and 11015
-      or codepoint_value between 11035 and 11036
-      or codepoint_value between 126976 and 127231
-      or codepoint_value between 127245 and 127247
-      or codepoint_value between 127340 and 127345
-      or codepoint_value between 127358 and 127359
-      or codepoint_value between 127377 and 127386
-      or codepoint_value between 127405 and 127461
-      or codepoint_value between 127489 and 127503
-      or codepoint_value between 127538 and 127546
-      or codepoint_value between 127548 and 127551
-      or codepoint_value between 127561 and 127994
-      or codepoint_value between 128000 and 128317
-      or codepoint_value between 128326 and 128591
-      or codepoint_value between 128640 and 128767
-      or codepoint_value between 128884 and 128895
-      or codepoint_value between 128981 and 129023
-      or codepoint_value between 129036 and 129039
-      or codepoint_value between 129096 and 129103
-      or codepoint_value between 129114 and 129119
-      or codepoint_value between 129160 and 129167
-      or codepoint_value between 129198 and 129279
-      or codepoint_value between 129292 and 129338
-      or codepoint_value between 129340 and 129349
-      or codepoint_value between 129351 and 129791
-      or codepoint_value between 130048 and 131069;
-    if not (join_next_base and is_extended_pictographic) then
-      grapheme_count := grapheme_count + 1;
-    end if;
-    previous_base_is_extended_pictographic := is_extended_pictographic;
-    join_next_base := false;
   end loop;
 
-  if not visible_base_found
-    or grapheme_count not between 1 and 20
-    or utf16_code_units > 512 then
+  if not visible_codepoint_found then
     raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
@@ -462,7 +345,10 @@ begin
 end;
 $$;
 
+drop function if exists public.join_room(text, text, text, text);
+
 create function public.join_room(
+  p_user_id uuid,
   p_invite_token text,
   p_nickname text,
   p_nickname_key text,
@@ -474,16 +360,59 @@ security definer
 set search_path = ''
 as $$
 declare
-  caller_id uuid := auth.uid();
+  caller_id uuid := p_user_id;
   target_room public.rooms%rowtype;
   normalized_nickname text;
   computed_nickname_key text;
   supplied_nickname_key text;
   normalized_code text;
   existing_participant_id uuid;
+  raw_nickname_utf16_units integer;
+  raw_nickname_key_utf16_units integer;
 begin
-  if caller_id is null then
-    raise exception using errcode = '42501', message = 'authentication required';
+  if caller_id is null or not exists (
+    select 1 from auth.users where auth.users.id = caller_id
+  ) then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+
+  if p_nickname is null or pg_catalog.octet_length(p_nickname) > 1536 then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+  select coalesce(pg_catalog.sum(
+    case
+      when pg_catalog.ascii(pg_catalog.substr(
+        p_nickname, codepoint_index, 1
+      )) > 65535 then 2
+      else 1
+    end
+  ), 0::bigint)::integer
+  into raw_nickname_utf16_units
+  from pg_catalog.generate_series(
+    1, pg_catalog.char_length(p_nickname)
+  ) as codepoints(codepoint_index);
+  if raw_nickname_utf16_units > 512 then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+
+  if p_nickname_key is null
+    or pg_catalog.octet_length(p_nickname_key) > 4096 then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+  select coalesce(pg_catalog.sum(
+    case
+      when pg_catalog.ascii(pg_catalog.substr(
+        p_nickname_key, codepoint_index, 1
+      )) > 65535 then 2
+      else 1
+    end
+  ), 0::bigint)::integer
+  into raw_nickname_key_utf16_units
+  from pg_catalog.generate_series(
+    1, pg_catalog.char_length(p_nickname_key)
+  ) as codepoints(codepoint_index);
+  if raw_nickname_key_utf16_units > 2048 then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
   if (p_invite_token is null) = (p_room_code is null) then
@@ -1568,6 +1497,7 @@ revoke all on public.room_notices from public, anon, authenticated;
 
 grant select (id, room_id, nickname, role, created_at)
 on public.participants to authenticated;
+grant select on public.participants to service_role;
 grant select on public.order_lines to authenticated;
 grant select on public.order_line_options to authenticated;
 grant select (
@@ -1578,7 +1508,8 @@ grant select on public.room_notices to authenticated;
 revoke all on function public.is_room_member(uuid) from public, anon;
 revoke all on function public.is_room_host(uuid) from public, anon;
 revoke all on function public.current_participant_id(uuid) from public, anon;
-revoke all on function public.join_room(text, text, text, text) from public, anon;
+revoke all on function public.join_room(uuid, text, text, text, text)
+from public, anon, authenticated;
 revoke all on function public.room_snapshot(uuid) from public, anon;
 revoke all on function public.upsert_order_line(
   uuid, uuid, uuid[], integer, bigint, uuid
@@ -1591,8 +1522,8 @@ revoke all on function public.lock_room(uuid, bigint) from public, anon;
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_room_host(uuid) to authenticated;
 grant execute on function public.current_participant_id(uuid) to authenticated;
-grant execute on function public.join_room(text, text, text, text)
-to authenticated;
+grant execute on function public.join_room(uuid, text, text, text, text)
+to service_role;
 grant execute on function public.room_snapshot(uuid) to authenticated;
 grant execute on function public.upsert_order_line(
   uuid, uuid, uuid[], integer, bigint, uuid

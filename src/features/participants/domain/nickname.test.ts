@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { NicknameValidationError, normalizeNickname } from "./nickname";
 
 describe("normalizeNickname", () => {
+  it("rejects raw input over 512 UTF-16 code units before trimming", () => {
+    expect(() => normalizeNickname(`${" ".repeat(512)}A`)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
+  it("accepts a visible grapheme at exactly 512 UTF-16 code units", () => {
+    const nickname = `A${"\ufe0f".repeat(511)}`;
+
+    expect(normalizeNickname(nickname).display).toBe(nickname);
+  });
+
   it("trims and collapses Unicode whitespace to one ASCII space", () => {
     expect(normalizeNickname("\u3000 小明\t\n同學 \u00a0")).toEqual({
       display: "小明 同學",
@@ -40,6 +52,28 @@ describe("normalizeNickname", () => {
 
     expect(normalizeNickname(nickname).display).toBe(nickname);
     expect(() => normalizeNickname(`${nickname}👨‍👩‍👧‍👦`)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
+  it.each([
+    ["consecutive ZWJs", "👨‍‍👩"],
+    ["Extend after ZWJ", "👨‍\u0301👩"],
+  ])("uses Intl boundaries for %s", (_case, twoGraphemeSequence) => {
+    const twentyGraphemes = twoGraphemeSequence.repeat(10);
+
+    expect(normalizeNickname(twentyGraphemes).display).toBe(twentyGraphemes);
+    expect(() => normalizeNickname(`${twentyGraphemes}👨`)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
+  it("uses Intl boundaries for Indic combining sequences", () => {
+    const grapheme = "का";
+    const twentyGraphemes = grapheme.repeat(20);
+
+    expect(normalizeNickname(twentyGraphemes).display).toBe(twentyGraphemes);
+    expect(() => normalizeNickname(`${twentyGraphemes}${grapheme}`)).toThrow(
       "暱稱必須為 1 至 20 個字元",
     );
   });

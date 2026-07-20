@@ -18,6 +18,10 @@ export interface NormalizedNickname {
 }
 
 export function normalizeNickname(input: string): NormalizedNickname {
+  if (input.length > 512) {
+    throw new NicknameValidationError();
+  }
+
   const display = input.trim().replace(/\s+/gu, " ");
   const graphemes = Array.from(nicknameSegmenter.segment(display));
   const hasInvalidGrapheme = graphemes.some(
