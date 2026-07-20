@@ -13,6 +13,46 @@ describe("normalizeNickname", () => {
     expect(normalizeNickname("👨‍👩‍👧‍👦e\u0301").display).toBe("👨‍👩‍👧‍👦e\u0301");
   });
 
+  it.each([
+    ["ZERO WIDTH SPACE", "\u200b"],
+    ["ZERO WIDTH JOINER", "\u200d"],
+    ["WORD JOINER", "\u2060"],
+    ["RIGHT-TO-LEFT OVERRIDE", "\u202e"],
+    ["LEFT-TO-RIGHT ISOLATE", "\u2066"],
+    ["POP DIRECTIONAL ISOLATE", "\u2069"],
+  ])("rejects an invisible or bidi-only %s nickname", (_name, nickname) => {
+    expect(() => normalizeNickname(nickname)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
+  it.each(["Amy\u202e", "小美\u2066", "guest\u061c"])(
+    "rejects bidi controls even beside visible text",
+    (nickname) => {
+      expect(() => normalizeNickname(nickname)).toThrow(
+        "暱稱必須為 1 至 20 個字元",
+      );
+    },
+  );
+
+  it("keeps a visible family-emoji ZWJ cluster valid", () => {
+    const nickname = "👨‍👩‍👧‍👦".repeat(20);
+
+    expect(normalizeNickname(nickname).display).toBe(nickname);
+    expect(() => normalizeNickname(`${nickname}👨‍👩‍👧‍👦`)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
+  it("keeps emoji variation-selector clusters valid", () => {
+    const nickname = "✈️".repeat(20);
+
+    expect(normalizeNickname(nickname).display).toBe(nickname);
+    expect(() => normalizeNickname(`${nickname}✈️`)).toThrow(
+      "暱稱必須為 1 至 20 個字元",
+    );
+  });
+
   it("accepts exactly twenty graphemes", () => {
     const nickname = "🍜".repeat(20);
 

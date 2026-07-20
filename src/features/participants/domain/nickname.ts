@@ -1,6 +1,9 @@
 const nicknameSegmenter = new Intl.Segmenter("zh-Hant", {
   granularity: "grapheme",
 });
+const bidiControlPattern = /\p{Bidi_Control}/u;
+const visibleCodePointPattern =
+  /[^\p{White_Space}\p{Control}\p{Default_Ignorable_Code_Point}]/u;
 
 export class NicknameValidationError extends Error {
   constructor() {
@@ -16,8 +19,19 @@ export interface NormalizedNickname {
 
 export function normalizeNickname(input: string): NormalizedNickname {
   const display = input.trim().replace(/\s+/gu, " ");
-  const length = Array.from(nicknameSegmenter.segment(display)).length;
-  if (length < 1 || length > 20) throw new NicknameValidationError();
+  const graphemes = Array.from(nicknameSegmenter.segment(display));
+  const hasInvalidGrapheme = graphemes.some(
+    ({ segment }) =>
+      segment !== " " && !visibleCodePointPattern.test(segment),
+  );
+  if (
+    graphemes.length < 1 ||
+    graphemes.length > 20 ||
+    bidiControlPattern.test(display) ||
+    hasInvalidGrapheme
+  ) {
+    throw new NicknameValidationError();
+  }
 
   return {
     display,
