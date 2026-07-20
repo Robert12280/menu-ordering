@@ -1,6 +1,6 @@
 begin;
 
-select plan(100);
+select plan(132);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -41,6 +41,43 @@ select has_function(
 select has_function(
   'public', 'current_participant_id', array['uuid'],
   'current participant helper exists'
+);
+select has_function(
+  'private', 'normalize_room_nickname', array['text'],
+  'nickname normalization and visibility helper exists'
+);
+
+select ok(
+  coalesce((
+    select prosecdef
+      and proconfig = array['search_path=""']::text[]
+    from pg_catalog.pg_proc
+    where oid = pg_catalog.to_regprocedure(
+      'private.normalize_room_nickname(text)'
+    )
+  ), false),
+  'nickname helper is security definer with an empty search path'
+);
+select ok(
+  coalesce((
+    select not pg_catalog.has_function_privilege(
+        'public', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'anon', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'authenticated', pg_proc.oid, 'execute'
+      )
+      and not pg_catalog.has_function_privilege(
+        'service_role', pg_proc.oid, 'execute'
+      )
+    from pg_catalog.pg_proc
+    where oid = pg_catalog.to_regprocedure(
+      'private.normalize_room_nickname(text)'
+    )
+  ), false),
+  'nickname helper is not directly executable by API roles'
 );
 
 select ok(
@@ -346,6 +383,13 @@ values
   ('c4000000-0000-4000-8000-000000000004'),
   ('c5000000-0000-4000-8000-000000000005'),
   ('c6000000-0000-4000-8000-000000000006'),
+  ('c8000000-0000-4000-8000-000000000008'),
+  ('c9000000-0000-4000-8000-000000000009'),
+  ('ca000000-0000-4000-8000-00000000000a'),
+  ('cb000000-0000-4000-8000-00000000000b'),
+  ('cc000000-0000-4000-8000-00000000000c'),
+  ('cd000000-0000-4000-8000-00000000000d'),
+  ('cf000000-0000-4000-8000-00000000000f'),
   ('f0000000-0000-4000-8000-000000000000');
 
 do $capacity_users$
@@ -361,6 +405,218 @@ begin
   end loop;
 end;
 $capacity_users$;
+
+insert into public.rooms (
+  id, host_user_id, code, status
+) values (
+  'ce000000-0000-4000-8000-00000000000e',
+  'c1000000-0000-4000-8000-000000000001',
+  'UNCD22',
+  'open'
+);
+insert into public.participants (
+  room_id, user_id, nickname, nickname_key, role
+) values (
+  'ce000000-0000-4000-8000-00000000000e',
+  'c1000000-0000-4000-8000-000000000001',
+  'Host',
+  'host',
+  'host'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  'c8000000-0000-4000-8000-000000000008',
+  true
+);
+select lives_ok(
+  $$
+    select *
+    from public.join_room(null, '👨‍👩‍👧‍👦', '👨‍👩‍👧‍👦', 'UNCD22')
+  $$,
+  'one family-emoji ZWJ grapheme is accepted'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  'c9000000-0000-4000-8000-000000000009',
+  true
+);
+select lives_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    repeat('👨‍👩‍👧‍👦', 20),
+    repeat('👨‍👩‍👧‍👦', 20),
+    'UNCD22'
+  ),
+  'twenty family-emoji ZWJ graphemes are accepted'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  'ca000000-0000-4000-8000-00000000000a',
+  true
+);
+select lives_ok(
+  $$select * from public.join_room(null, '✈️', '✈️', 'UNCD22')$$,
+  'an emoji variation-selector grapheme is accepted'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  'cb000000-0000-4000-8000-00000000000b',
+  true
+);
+select lives_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    'A' || repeat('️', 511),
+    'a' || repeat('️', 511),
+    'UNCD22'
+  ),
+  'a visible grapheme at the 512 UTF-16 code-unit transport bound is accepted'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  'c4000000-0000-4000-8000-000000000004',
+  true
+);
+select throws_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    repeat('👨‍👩‍👧‍👦', 21),
+    repeat('👨‍👩‍👧‍👦', 21),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'twenty-one family-emoji graphemes exceed the nickname boundary'
+);
+select set_config(
+  'request.jwt.claim.sub',
+  'cf000000-0000-4000-8000-00000000000f',
+  true
+);
+select lives_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    repeat('A‍', 19) || 'A',
+    repeat('a‍', 19) || 'a',
+    'UNCD22'
+  ),
+  'twenty non-emoji graphemes separated by ZWJ are accepted'
+);
+select set_config(
+  'request.jwt.claim.sub',
+  'c4000000-0000-4000-8000-000000000004',
+  true
+);
+select throws_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    repeat('A‍', 20) || 'A',
+    repeat('a‍', 20) || 'a',
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'ZWJ cannot hide a twenty-first non-emoji grapheme'
+);
+select throws_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    'A' || repeat('️', 512),
+    'a' || repeat('️', 512),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'a nickname over 512 UTF-16 code units is rejected'
+);
+select throws_ok(
+  $$select * from public.join_room(null, '️', '️', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a variation-selector-only nickname is rejected'
+);
+select throws_ok(
+  $$select * from public.join_room(null, '‍', '‍', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a ZWJ-only nickname is rejected'
+);
+select throws_ok(
+  $$select * from public.join_room(null, '​', '​', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a ZERO WIDTH SPACE-only nickname is rejected'
+);
+select throws_ok(
+  $$select * from public.join_room(null, '⁠', '⁠', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a WORD JOINER-only nickname is rejected'
+);
+select throws_ok(
+  $$select * from public.join_room(null, '⁦Amy', '⁦amy', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a leading bidi isolate is rejected beside visible text'
+);
+select throws_ok(
+  $$select * from public.join_room(null, 'Am‮y', 'am‮y', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'an embedded bidi override is rejected beside visible text'
+);
+select throws_ok(
+  $$select * from public.join_room(null, 'Amy؜', 'amy؜', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'a trailing bidi mark is rejected beside visible text'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  'cc000000-0000-4000-8000-00000000000c',
+  true
+);
+select lives_ok(
+  $$select * from public.join_room(null, 'Ａｍｙ', 'amy', 'UNCD22')$$,
+  'a supplied key matching NFKC plus lowercase normalization is accepted'
+);
+reset role;
+select ok(
+  (
+    select nickname = 'Ａｍｙ' and nickname_key = 'amy'
+    from public.participants
+    where room_id = 'ce000000-0000-4000-8000-00000000000e'
+      and user_id = 'cc000000-0000-4000-8000-00000000000c'
+  ),
+  'nickname display and NFKC/lower collision key stay consistent with C1'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  'cd000000-0000-4000-8000-00000000000d',
+  true
+);
+select lives_ok(
+  format(
+    'select * from public.join_room(null, %L, %L, %L)',
+    'ﷺ' || repeat('️', 511),
+    normalize('ﷺ', NFKC) || repeat('️', 511),
+    'UNCD22'
+  ),
+  'NFKC key expansion still fits storage at the C1 transport boundary'
+);
+reset role;
+
+delete from public.rooms
+where id = 'ce000000-0000-4000-8000-00000000000e';
 
 set local role authenticated;
 select set_config(
@@ -1491,6 +1747,234 @@ select throws_ok(
 );
 reset role;
 
+insert into public.rooms (
+  id, host_user_id, code, status
+) values (
+  'ad000000-0000-4000-8000-00000000000d',
+  'c5000000-0000-4000-8000-000000000005',
+  'LCKD22',
+  'recognizing'
+);
+insert into public.participants (
+  room_id, user_id, nickname, nickname_key, role
+) values (
+  'ad000000-0000-4000-8000-00000000000d',
+  'c5000000-0000-4000-8000-000000000005',
+  'Host',
+  'host',
+  'host'
+);
+insert into public.categories (
+  id, room_id, name, position
+) values (
+  'ad100000-0000-4000-8000-000000000001',
+  'ad000000-0000-4000-8000-00000000000d',
+  'Locked Draft',
+  0
+);
+insert into public.menu_items (
+  id, room_id, category_id, name, base_price_twd, position
+) values (
+  'ad200000-0000-4000-8000-000000000002',
+  'ad000000-0000-4000-8000-00000000000d',
+  'ad100000-0000-4000-8000-000000000001',
+  'Locked Draft Item',
+  75,
+  0
+);
+insert into public.menu_images (
+  id,
+  room_id,
+  storage_path,
+  mime_type,
+  byte_size,
+  width,
+  height,
+  position,
+  recognition_status
+) values (
+  'ad300000-0000-4000-8000-000000000003',
+  'ad000000-0000-4000-8000-00000000000d',
+  'ad000000-0000-4000-8000-00000000000d/ad300000-0000-4000-8000-000000000003',
+  'image/webp',
+  750000,
+  1500,
+  1000,
+  0,
+  'processing'
+);
+insert into public.recognition_jobs (
+  id,
+  room_id,
+  image_id,
+  status,
+  processing_token,
+  lease_expires_at
+) values (
+  'ad400000-0000-4000-8000-000000000004',
+  'ad000000-0000-4000-8000-00000000000d',
+  'ad300000-0000-4000-8000-000000000003',
+  'processing',
+  'ad500000-0000-4000-8000-000000000005',
+  now() + interval '5 minutes'
+);
+
+set local role service_role;
+select lives_ok(
+  $$
+    select public.prepare_menu_image_upload(
+      'ad000000-0000-4000-8000-00000000000d',
+      'c5000000-0000-4000-8000-000000000005',
+      'ad600000-0000-4000-8000-000000000006'
+    )
+  $$,
+  'upload preparation remains allowed while a room is recognizing'
+);
+reset role;
+insert into storage.objects (bucket_id, name)
+values (
+  'menu-images',
+  'ad000000-0000-4000-8000-00000000000d/ad600000-0000-4000-8000-000000000006'
+) on conflict do nothing;
+
+update public.rooms
+set status = 'open'
+where id = 'ad000000-0000-4000-8000-00000000000d';
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  'c5000000-0000-4000-8000-000000000005',
+  true
+);
+select lives_ok(
+  $$
+    select public.lock_room(
+      'ad000000-0000-4000-8000-00000000000d',
+      1
+    )
+  $$,
+  'the locked-menu-write fixture is locked through the public RPC'
+);
+reset role;
+
+select set_config(
+  'test.locked_menu_queue_count',
+  (select count(*)::text from pgmq."q_menu-recognition"),
+  true
+);
+select set_config(
+  'test.locked_menu_draft',
+  public.menu_draft_document(
+    'ad000000-0000-4000-8000-00000000000d'
+  )::text,
+  true
+);
+
+set local role service_role;
+select throws_ok(
+  $$
+    select public.prepare_menu_image_upload(
+      'ad000000-0000-4000-8000-00000000000d',
+      'c5000000-0000-4000-8000-000000000005',
+      'ad700000-0000-4000-8000-000000000007'
+    )
+  $$,
+  '22023',
+  'room does not accept menu writes',
+  'upload preparation is rejected after lock_room'
+);
+select throws_ok(
+  $$
+    select public.complete_recognition_job(
+      'ad400000-0000-4000-8000-000000000004',
+      'ad500000-0000-4000-8000-000000000005',
+      '{"schemaVersion":1,"categories":[],"warnings":[]}'::jsonb,
+      '{"schemaVersion":1,"categories":[],"warnings":[]}'::jsonb
+    )
+  $$,
+  '22023',
+  'room does not accept menu writes',
+  'recognition completion is rejected after lock_room'
+);
+select throws_ok(
+  $$
+    select *
+    from public.create_menu_image_upload(
+      'ad000000-0000-4000-8000-00000000000d',
+      'c5000000-0000-4000-8000-000000000005',
+      'ad600000-0000-4000-8000-000000000006',
+      'image/webp',
+      750000,
+      1500,
+      1000
+    )
+  $$,
+  '22023',
+  'room does not accept menu writes',
+  'an upload reservation prepared before lock cannot be confirmed after lock'
+);
+reset role;
+
+select ok(
+  (
+    select count(*) = 1
+      and bool_and(image_id = 'ad600000-0000-4000-8000-000000000006')
+      and bool_and(state = 'prepared')
+    from public.menu_image_upload_reservations
+    where room_id = 'ad000000-0000-4000-8000-00000000000d'
+  ),
+  'locked upload attempts leave reservation counts and state unchanged'
+);
+select ok(
+  (
+    select count(*) = 1
+      and bool_and(id = 'ad300000-0000-4000-8000-000000000003')
+      and bool_and(recognition_status = 'processing')
+      and bool_and(failure_reason is null)
+    from public.menu_images
+    where room_id = 'ad000000-0000-4000-8000-00000000000d'
+  ),
+  'locked upload and completion attempts leave image counts and values unchanged'
+);
+select ok(
+  (
+    select count(*) = 1
+      and bool_and(id = 'ad400000-0000-4000-8000-000000000004')
+      and bool_and(status = 'processing')
+      and bool_and(
+        processing_token = 'ad500000-0000-4000-8000-000000000005'
+      )
+      and bool_and(raw_result is null)
+      and bool_and(warnings = '[]'::jsonb)
+      and bool_and(lease_expires_at is not null)
+    from public.recognition_jobs
+    where room_id = 'ad000000-0000-4000-8000-00000000000d'
+  ),
+  'locked completion leaves recognition job counts and values unchanged'
+);
+select is(
+  (select count(*) from pgmq."q_menu-recognition"),
+  current_setting('test.locked_menu_queue_count')::bigint,
+  'locked upload confirmation leaves recognition queue count unchanged'
+);
+select is(
+  public.menu_draft_document(
+    'ad000000-0000-4000-8000-00000000000d'
+  ),
+  current_setting('test.locked_menu_draft')::jsonb,
+  'locked recognition completion leaves the menu draft unchanged'
+);
+select ok(
+  (
+    select status = 'locked'
+      and version = 2
+      and locked_at is not null
+    from public.rooms
+    where id = 'ad000000-0000-4000-8000-00000000000d'
+  ),
+  'rejected locked menu writes leave room status and version unchanged'
+);
+
 create function pg_temp.visible_realtime_test_messages(p_topic text)
 returns bigint
 language plpgsql
@@ -2331,6 +2815,13 @@ where id in (
   'c4000000-0000-4000-8000-000000000004',
   'c5000000-0000-4000-8000-000000000005',
   'c6000000-0000-4000-8000-000000000006',
+  'c8000000-0000-4000-8000-000000000008',
+  'c9000000-0000-4000-8000-000000000009',
+  'ca000000-0000-4000-8000-00000000000a',
+  'cb000000-0000-4000-8000-00000000000b',
+  'cc000000-0000-4000-8000-00000000000c',
+  'cd000000-0000-4000-8000-00000000000d',
+  'cf000000-0000-4000-8000-00000000000f',
   'f0000000-0000-4000-8000-000000000000'
 );
 delete from auth.users

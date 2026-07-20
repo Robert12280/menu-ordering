@@ -1,3 +1,204 @@
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated, service_role;
+
+create function private.normalize_room_nickname(p_input text)
+returns table (display_name text, nickname_key text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  normalized_display text;
+  normalized_key text;
+  codepoint_text text;
+  codepoint_value integer;
+  utf16_code_units integer := 0;
+  grapheme_count integer := 0;
+  visible_base_found boolean := false;
+  join_next_base boolean := false;
+  previous_base_is_extended_pictographic boolean := false;
+  regional_indicator_run integer := 0;
+  is_variation_selector boolean;
+  is_combining_mark boolean;
+  is_default_ignorable boolean;
+  is_extended_pictographic boolean;
+begin
+  normalized_display := pg_catalog.btrim(pg_catalog.regexp_replace(
+    p_input, '[[:space:]]+', ' ', 'g'
+  ));
+
+  if normalized_display is null or normalized_display = '' then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+
+  for codepoint_index in 1..pg_catalog.char_length(normalized_display) loop
+    codepoint_text := pg_catalog.substr(
+      normalized_display, codepoint_index, 1
+    );
+    codepoint_value := pg_catalog.ascii(codepoint_text);
+    utf16_code_units := utf16_code_units + case
+      when codepoint_value > 65535 then 2
+      else 1
+    end;
+
+    if codepoint_value = 1564
+      or codepoint_value between 8206 and 8207
+      or codepoint_value between 8234 and 8238
+      or codepoint_value between 8294 and 8297 then
+      raise exception using errcode = 'P1004', message = 'invalid credential';
+    end if;
+
+    if codepoint_value between 0 and 31
+      or codepoint_value between 127 and 159 then
+      raise exception using errcode = 'P1004', message = 'invalid credential';
+    end if;
+
+    is_variation_selector := codepoint_value between 65024 and 65039
+      or codepoint_value between 917760 and 917999;
+    is_default_ignorable := codepoint_value in (173, 847, 6158, 8203, 8204,
+        8205, 8288, 12644, 65279, 65440)
+      or codepoint_value between 4447 and 4448
+      or codepoint_value between 6068 and 6069
+      or codepoint_value between 6155 and 6159
+      or codepoint_value between 8234 and 8238
+      or codepoint_value between 8288 and 8303
+      or codepoint_value between 65520 and 65528
+      or codepoint_value between 78896 and 78911
+      or codepoint_value between 113824 and 113827
+      or codepoint_value between 119155 and 119162
+      or codepoint_value between 917504 and 921599;
+
+    if is_default_ignorable
+      and codepoint_value <> 8205
+      and not is_variation_selector then
+      raise exception using errcode = 'P1004', message = 'invalid credential';
+    end if;
+
+    if codepoint_value = 32 then
+      grapheme_count := grapheme_count + 1;
+      join_next_base := false;
+      previous_base_is_extended_pictographic := false;
+      regional_indicator_run := 0;
+      continue;
+    end if;
+
+    if codepoint_value = 8205 then
+      join_next_base := previous_base_is_extended_pictographic;
+      regional_indicator_run := 0;
+      continue;
+    end if;
+
+    if is_variation_selector then
+      continue;
+    end if;
+
+    is_combining_mark := codepoint_value between 768 and 879
+      or codepoint_value between 1155 and 1161
+      or codepoint_value between 1425 and 1469
+      or codepoint_value = 1471
+      or codepoint_value between 1473 and 1474
+      or codepoint_value between 1476 and 1477
+      or codepoint_value = 1479
+      or codepoint_value between 1552 and 1562
+      or codepoint_value between 1611 and 1631
+      or codepoint_value = 1648
+      or codepoint_value between 1750 and 1756
+      or codepoint_value between 1759 and 1764
+      or codepoint_value between 1767 and 1768
+      or codepoint_value between 1770 and 1773
+      or codepoint_value between 7616 and 7679
+      or codepoint_value between 8400 and 8447
+      or codepoint_value between 65056 and 65071
+      or codepoint_value between 127995 and 127999;
+
+    visible_base_found := true;
+
+    if is_combining_mark and grapheme_count > 0 then
+      continue;
+    end if;
+
+    if codepoint_value between 127462 and 127487 then
+      regional_indicator_run := regional_indicator_run + 1;
+      if regional_indicator_run % 2 = 1 and not join_next_base then
+        grapheme_count := grapheme_count + 1;
+      end if;
+      join_next_base := false;
+      previous_base_is_extended_pictographic := false;
+      continue;
+    end if;
+
+    regional_indicator_run := 0;
+    is_extended_pictographic := codepoint_value in (
+        169, 174, 8252, 8265, 8482, 8505, 9000, 9096, 9167,
+        9410, 9654, 9664, 10004, 10006, 10013, 10017, 10024,
+        10052, 10055, 10060, 10062, 10071, 10145, 10160,
+        10175, 11088, 11093, 12336, 12349, 127279, 127374,
+        127514, 127535
+      )
+      or codepoint_value between 8596 and 8601
+      or codepoint_value between 8617 and 8618
+      or codepoint_value between 8986 and 8987
+      or codepoint_value between 9193 and 9203
+      or codepoint_value between 9208 and 9210
+      or codepoint_value between 9642 and 9643
+      or codepoint_value between 9723 and 9726
+      or codepoint_value between 9728 and 9733
+      or codepoint_value between 9735 and 9746
+      or codepoint_value between 9748 and 9861
+      or codepoint_value between 9872 and 9989
+      or codepoint_value between 9992 and 10002
+      or codepoint_value between 10035 and 10036
+      or codepoint_value between 10067 and 10069
+      or codepoint_value between 10083 and 10087
+      or codepoint_value between 10133 and 10135
+      or codepoint_value between 10548 and 10549
+      or codepoint_value between 11013 and 11015
+      or codepoint_value between 11035 and 11036
+      or codepoint_value between 126976 and 127231
+      or codepoint_value between 127245 and 127247
+      or codepoint_value between 127340 and 127345
+      or codepoint_value between 127358 and 127359
+      or codepoint_value between 127377 and 127386
+      or codepoint_value between 127405 and 127461
+      or codepoint_value between 127489 and 127503
+      or codepoint_value between 127538 and 127546
+      or codepoint_value between 127548 and 127551
+      or codepoint_value between 127561 and 127994
+      or codepoint_value between 128000 and 128317
+      or codepoint_value between 128326 and 128591
+      or codepoint_value between 128640 and 128767
+      or codepoint_value between 128884 and 128895
+      or codepoint_value between 128981 and 129023
+      or codepoint_value between 129036 and 129039
+      or codepoint_value between 129096 and 129103
+      or codepoint_value between 129114 and 129119
+      or codepoint_value between 129160 and 129167
+      or codepoint_value between 129198 and 129279
+      or codepoint_value between 129292 and 129338
+      or codepoint_value between 129340 and 129349
+      or codepoint_value between 129351 and 129791
+      or codepoint_value between 130048 and 131069;
+    if not (join_next_base and is_extended_pictographic) then
+      grapheme_count := grapheme_count + 1;
+    end if;
+    previous_base_is_extended_pictographic := is_extended_pictographic;
+    join_next_base := false;
+  end loop;
+
+  if not visible_base_found
+    or grapheme_count not between 1 and 20
+    or utf16_code_units > 512 then
+    raise exception using errcode = 'P1004', message = 'invalid credential';
+  end if;
+
+  normalized_key := pg_catalog.lower(normalize(normalized_display, NFKC));
+  return query select normalized_display, normalized_key;
+end;
+$$;
+
+revoke all on function private.normalize_room_nickname(text)
+from public, anon, authenticated, service_role;
+
 alter table public.menu_options
   add constraint menu_options_room_group_id_key
   unique (room_id, option_group_id, id);
@@ -16,10 +217,10 @@ create table public.participants (
   constraint participants_room_id_nickname_key_key unique (room_id, nickname_key),
   constraint participants_role_check check (role in ('host', 'guest')),
   constraint participants_nickname_check check (
-    char_length(nickname) between 1 and 24
+    octet_length(nickname) between 1 and 1536
   ),
   constraint participants_nickname_key_check check (
-    char_length(nickname_key) between 1 and 24
+    octet_length(nickname_key) between 1 and 4096
   )
 );
 
@@ -289,35 +490,16 @@ begin
     raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
-  normalized_nickname := pg_catalog.btrim(pg_catalog.regexp_replace(
-    normalize(p_nickname, NFKC), '[[:space:]]+', ' ', 'g'
-  ));
-  computed_nickname_key := pg_catalog.lower(normalized_nickname);
+  select display_name, nickname_key
+  into normalized_nickname, computed_nickname_key
+  from private.normalize_room_nickname(p_nickname);
   supplied_nickname_key := pg_catalog.lower(pg_catalog.btrim(
     pg_catalog.regexp_replace(
       normalize(p_nickname_key, NFKC), '[[:space:]]+', ' ', 'g'
     )
   ));
 
-  if normalized_nickname is null
-    or pg_catalog.char_length(normalized_nickname) not between 1 and 24
-    or normalized_nickname ~ '[[:cntrl:]]'
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8203)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8204)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8205)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8234)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8235)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8236)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8237)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8238)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8288)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8294)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8295)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8296)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(8297)) > 0
-    or pg_catalog.strpos(normalized_nickname, pg_catalog.chr(65279)) > 0
-    or supplied_nickname_key is distinct from computed_nickname_key
-  then
+  if supplied_nickname_key is distinct from computed_nickname_key then
     raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
@@ -388,6 +570,380 @@ begin
   end;
 
   return query select target_room.id, existing_participant_id;
+end;
+$$;
+
+create or replace function public.prepare_menu_image_upload(
+  p_room_id uuid,
+  p_host_user_id uuid,
+  p_image_id uuid
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room public.rooms%rowtype;
+  canonical_storage_path text;
+  existing_reservation public.menu_image_upload_reservations%rowtype;
+  active_image_count integer;
+begin
+  if p_room_id is null or p_host_user_id is null or p_image_id is null then
+    raise exception using
+      errcode = '22023',
+      message = 'invalid upload reservation identity';
+  end if;
+
+  select *
+  into target_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found
+    or target_room.host_user_id is distinct from p_host_user_id then
+    raise exception using
+      errcode = '42501',
+      message = 'room not found or not owned by host';
+  end if;
+
+  if target_room.status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  canonical_storage_path := p_room_id::text || '/' || p_image_id::text;
+
+  select *
+  into existing_reservation
+  from public.menu_image_upload_reservations
+  where menu_image_upload_reservations.image_id = p_image_id
+  for update;
+
+  if found then
+    if existing_reservation.room_id = p_room_id
+      and existing_reservation.host_user_id = p_host_user_id
+      and existing_reservation.storage_path = canonical_storage_path
+      and existing_reservation.state = 'prepared'
+      and existing_reservation.expires_at > now() then
+      return canonical_storage_path;
+    end if;
+    raise exception using
+      errcode = 'P0001',
+      message = 'upload_reservation_conflict';
+  end if;
+
+  select count(*)::integer
+  into active_image_count
+  from public.menu_images
+  where room_id = p_room_id;
+
+  if active_image_count >= 8 then
+    raise exception using errcode = 'P0001', message = 'room_image_limit';
+  end if;
+
+  insert into public.menu_image_upload_reservations (
+    image_id,
+    room_id,
+    host_user_id,
+    storage_path
+  )
+  values (
+    p_image_id,
+    p_room_id,
+    p_host_user_id,
+    canonical_storage_path
+  );
+
+  return canonical_storage_path;
+end;
+$$;
+
+create or replace function public.create_menu_image_upload(
+  p_room_id uuid,
+  p_host_user_id uuid,
+  p_image_id uuid,
+  p_mime_type text,
+  p_byte_size integer,
+  p_width integer,
+  p_height integer
+)
+returns table (
+  image_id uuid,
+  job_id uuid,
+  "position" integer,
+  status text
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room public.rooms%rowtype;
+  reservation public.menu_image_upload_reservations%rowtype;
+  existing_upload record;
+  active_image_count integer;
+  next_position integer;
+  created_job_id uuid;
+  canonical_storage_path text;
+begin
+  if p_image_id is null
+    or p_mime_type <> 'image/webp'
+    or p_byte_size is null
+    or p_byte_size <= 0
+    or p_byte_size > 4000000
+    or p_width is null
+    or p_width <= 0
+    or p_width > 3000
+    or p_height is null
+    or p_height <= 0
+    or p_height > 3000 then
+    raise exception using
+      errcode = '22023',
+      message = 'invalid normalized image metadata';
+  end if;
+
+  select *
+  into target_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found
+    or target_room.host_user_id is distinct from p_host_user_id then
+    raise exception using
+      errcode = '42501',
+      message = 'room not found or not owned by host';
+  end if;
+
+  if target_room.status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  canonical_storage_path := p_room_id::text || '/' || p_image_id::text;
+
+  select *
+  into reservation
+  from public.menu_image_upload_reservations
+  where menu_image_upload_reservations.image_id = p_image_id
+  for update;
+
+  if not found then
+    raise exception using
+      errcode = 'P0001',
+      message = 'upload_reservation_missing';
+  end if;
+
+  if reservation.room_id is distinct from p_room_id
+    or reservation.host_user_id is distinct from p_host_user_id
+    or reservation.storage_path is distinct from canonical_storage_path then
+    raise exception using
+      errcode = '42501',
+      message = 'upload reservation not owned by host';
+  end if;
+
+  if reservation.state = 'confirmed' then
+    select
+      menu_images.id as image_id,
+      menu_images.storage_path,
+      menu_images.mime_type,
+      menu_images.byte_size,
+      menu_images.width,
+      menu_images.height,
+      menu_images.position,
+      recognition_jobs.id as job_id
+    into existing_upload
+    from public.menu_images
+    join public.recognition_jobs
+      on recognition_jobs.room_id = menu_images.room_id
+      and recognition_jobs.image_id = menu_images.id
+    where menu_images.room_id = p_room_id
+      and menu_images.id = p_image_id;
+
+    if found
+      and existing_upload.storage_path = canonical_storage_path
+      and existing_upload.mime_type = p_mime_type
+      and existing_upload.byte_size = p_byte_size
+      and existing_upload.width = p_width
+      and existing_upload.height = p_height then
+      return query
+      select
+        existing_upload.image_id,
+        existing_upload.job_id,
+        existing_upload.position,
+        'queued'::text;
+      return;
+    end if;
+
+    raise exception using
+      errcode = 'P0001',
+      message = 'image_confirmation_conflict';
+  end if;
+
+  if reservation.state = 'aborted' then
+    raise exception using
+      errcode = 'P0001',
+      message = 'upload_reservation_aborted';
+  end if;
+
+  if reservation.expires_at <= now() then
+    raise exception using
+      errcode = 'P0001',
+      message = 'upload_reservation_expired';
+  end if;
+
+  select count(*)::integer, coalesce(max(menu_images.position) + 1, 0)
+  into active_image_count, next_position
+  from public.menu_images
+  where room_id = p_room_id;
+
+  if active_image_count >= 8 then
+    raise exception using errcode = 'P0001', message = 'room_image_limit';
+  end if;
+
+  if not exists (
+    select 1
+    from storage.objects
+    where bucket_id = 'menu-images'
+      and name = canonical_storage_path
+  ) then
+    raise exception using errcode = 'P0001', message = 'uploaded_object_missing';
+  end if;
+
+  insert into public.menu_images (
+    id,
+    room_id,
+    storage_path,
+    mime_type,
+    byte_size,
+    width,
+    height,
+    position
+  )
+  values (
+    p_image_id,
+    p_room_id,
+    canonical_storage_path,
+    p_mime_type,
+    p_byte_size,
+    p_width,
+    p_height,
+    next_position
+  );
+
+  insert into public.recognition_jobs (room_id, image_id)
+  values (p_room_id, p_image_id)
+  returning id into created_job_id;
+
+  perform pgmq.send(
+    'menu-recognition',
+    jsonb_build_object('jobId', created_job_id)
+  );
+
+  update public.menu_image_upload_reservations
+  set state = 'confirmed'
+  where menu_image_upload_reservations.image_id = p_image_id;
+
+  return query
+  select p_image_id, created_job_id, next_position, 'queued'::text;
+end;
+$$;
+
+create or replace function public.complete_recognition_job(
+  p_job_id uuid,
+  p_processing_token uuid,
+  p_raw_result jsonb,
+  p_merged_result jsonb
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_room_status public.room_status;
+  target_job public.recognition_jobs%rowtype;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then return false; end if;
+
+  select rooms.status
+  into target_room_status
+  from public.rooms
+  where rooms.id = target_room_id
+  for update;
+
+  if not found then return false; end if;
+
+  if target_room_status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status <> 'processing'
+    or target_job.processing_token is distinct from p_processing_token then
+    return false;
+  end if;
+
+  if p_raw_result is null
+    or p_raw_result->>'schemaVersion' <> '1'
+    or jsonb_typeof(p_raw_result->'categories') <> 'array'
+    or jsonb_typeof(p_raw_result->'warnings') <> 'array' then
+    raise exception using errcode = '22023', message = 'invalid recognition result';
+  end if;
+
+  update public.recognition_jobs
+  set status = 'completed',
+      raw_result = p_raw_result,
+      warnings = p_raw_result->'warnings',
+      processing_token = null,
+      lease_expires_at = null,
+      failure_reason = null
+  where recognition_jobs.id = p_job_id
+    and recognition_jobs.processing_token = p_processing_token;
+
+  update public.menu_images
+  set recognition_status = 'completed',
+      failure_reason = null
+  where menu_images.id = target_job.image_id;
+
+  if not exists (
+    select 1 from public.recognition_jobs
+    where recognition_jobs.room_id = target_job.room_id
+      and recognition_jobs.status not in ('completed', 'failed')
+  ) then
+    if p_merged_result is null then
+      raise exception using
+        errcode = '22023',
+        message = 'terminal room requires merged recognition draft';
+    end if;
+    perform public.replace_room_menu_draft(target_job.room_id, p_merged_result);
+    update public.recognition_jobs
+    set warnings = p_merged_result->'warnings'
+    where recognition_jobs.id = p_job_id;
+    update public.rooms
+    set status = 'reviewing'
+    where rooms.id = target_job.room_id
+      and rooms.status = 'recognizing';
+  end if;
+
+  return true;
 end;
 $$;
 
