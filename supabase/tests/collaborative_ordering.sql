@@ -1,6 +1,6 @@
 begin;
 
-select plan(135);
+select plan(146);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -9,18 +9,18 @@ select has_table('public', 'order_mutations', 'order_mutations exists');
 select has_table('public', 'room_notices', 'room_notices exists');
 
 select has_function(
-  'public', 'join_room', array['uuid', 'text', 'text', 'text', 'text'],
-  'service-only room join RPC exists'
+  'public', 'join_room', array['text', 'text', 'text', 'text'],
+  'authenticated room join RPC exists'
 );
 select ok(
-  pg_catalog.to_regprocedure('public.join_room(text,text,text,text)') is null,
-  'the old authenticated join RPC signature is absent'
+  pg_catalog.to_regprocedure('public.join_room(uuid,text,text,text,text)') is null,
+  'the service-role join RPC signature is absent'
 );
-select throws_ok(
-  $$select * from public.join_room(null, null, null, null)$$,
-  '42883',
-  'function public.join_room(unknown, unknown, unknown, unknown) does not exist',
-  'the old four-argument join RPC cannot be called'
+select ok(
+  pg_catalog.pg_get_function_result(
+    'public.join_room(text,text,text,text)'::regprocedure
+  ) = 'TABLE(room_id uuid, participant_id uuid)',
+  'join returns only the room and participant identifiers'
 );
 select has_function(
   'public', 'room_snapshot', array['uuid'],
@@ -95,7 +95,7 @@ select ok(
     select prosecdef
     from pg_catalog.pg_proc
     where oid = pg_catalog.to_regprocedure(
-      'public.join_room(uuid,text,text,text,text)'
+      'public.join_room(text,text,text,text)'
     )
   ), false),
   'join RPC is security definer'
@@ -143,7 +143,7 @@ select ok(
       and bool_and(proconfig = array['search_path=""']::text[])
     from pg_catalog.pg_proc
     where oid in (
-      pg_catalog.to_regprocedure('public.join_room(uuid,text,text,text,text)'),
+      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -177,12 +177,13 @@ select ok(
 
 select ok(
   (
-    select count(*) = 4
+    select count(*) = 5
       and bool_and(pg_catalog.has_function_privilege(
         'authenticated', pg_proc.oid, 'execute'
       ))
     from pg_catalog.pg_proc
     where oid in (
+      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -193,16 +194,16 @@ select ok(
       pg_catalog.to_regprocedure('public.lock_room(uuid,bigint)')
     )
   ),
-  'authenticated may execute the member-scoped collaborative RPC boundary'
+  'authenticated may execute the collaborative RPC boundary'
 );
 
 select ok(
   coalesce((
     select pg_catalog.has_function_privilege(
-        'service_role', pg_proc.oid, 'execute'
+        'authenticated', pg_proc.oid, 'execute'
       )
       and not pg_catalog.has_function_privilege(
-        'authenticated', pg_proc.oid, 'execute'
+        'service_role', pg_proc.oid, 'execute'
       )
       and not pg_catalog.has_function_privilege(
         'anon', pg_proc.oid, 'execute'
@@ -212,28 +213,24 @@ select ok(
       )
     from pg_catalog.pg_proc
     where oid = pg_catalog.to_regprocedure(
-      'public.join_room(uuid,text,text,text,text)'
+      'public.join_room(text,text,text,text)'
     )
   ), false),
-  'only service_role may execute the join RPC'
+  'only authenticated may execute the join RPC'
 );
 
 set local role authenticated;
 select throws_ok(
-  $$select * from public.join_room(
-    'c4000000-0000-4000-8000-000000000004', null, 'Amy', 'amy', 'UNCD22'
-  )$$,
-  '42501',
-  'permission denied for function join_room',
-  'authenticated cannot directly call the service-only join RPC'
+  $$select * from public.join_room(null, 'Amy', 'amy', 'UNCD22')$$,
+  'P1004',
+  'invalid credential',
+  'join derives identity from auth.uid and rejects a missing authenticated subject'
 );
 reset role;
 
 set local role anon;
 select throws_ok(
-  $$select * from public.join_room(
-    'c4000000-0000-4000-8000-000000000004', null, 'Amy', 'amy', 'UNCD22'
-  )$$,
+  $$select * from public.join_room(null, 'Amy', 'amy', 'UNCD22')$$,
   '42501',
   'permission denied for function join_room',
   'anon cannot directly call the service-only join RPC'
@@ -251,7 +248,7 @@ select ok(
       )
     from pg_catalog.pg_proc
     where oid in (
-      pg_catalog.to_regprocedure('public.join_room(uuid,text,text,text,text)'),
+      pg_catalog.to_regprocedure('public.join_room(text,text,text,text)'),
       pg_catalog.to_regprocedure('public.room_snapshot(uuid)'),
       pg_catalog.to_regprocedure(
         'public.upsert_order_line(uuid,uuid,uuid[],integer,bigint,uuid)'
@@ -477,9 +474,35 @@ insert into public.participants (
   'host'
 );
 
-set local role service_role;
+create function pg_temp.join_room_as(
+  p_user_id uuid,
+  p_invite_token text,
+  p_nickname text,
+  p_nickname_key text,
+  p_room_code text
+)
+returns table (room_id uuid, participant_id uuid)
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.set_config(
+    'request.jwt.claim.sub', p_user_id::text, true
+  );
+  return query
+  select *
+  from public.join_room(
+    p_invite_token,
+    p_nickname,
+    p_nickname_key,
+    p_room_code
+  );
+end;
+$$;
+
+set local role authenticated;
 select lives_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'ca000000-0000-4000-8000-00000000000a', null, '✈️', '✈️', 'UNCD22'
   )$$,
   'emoji plus a variation selector remains visible'
@@ -487,7 +510,7 @@ select lives_ok(
 
 select lives_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'cb000000-0000-4000-8000-00000000000b',
     'A' || repeat('️', 511),
     'a' || repeat('️', 511),
@@ -498,7 +521,7 @@ select lives_ok(
 
 select throws_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'c4000000-0000-4000-8000-000000000004',
     repeat(' ', 512) || 'A',
     'a',
@@ -511,7 +534,7 @@ select throws_ok(
 
 select throws_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'c4000000-0000-4000-8000-000000000004',
     'Amy',
     repeat(' ', 2048) || 'amy',
@@ -523,7 +546,7 @@ select throws_ok(
 );
 select throws_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'c4000000-0000-4000-8000-000000000004',
     'Amy',
     repeat('界', 1366),
@@ -535,7 +558,7 @@ select throws_ok(
 );
 select throws_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'c4000000-0000-4000-8000-000000000004',
     'A' || repeat('️', 512),
     'a' || repeat('️', 512),
@@ -546,7 +569,7 @@ select throws_ok(
   'a nickname over 512 UTF-16 code units is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, '️', '️', 'UNCD22'
   )$$,
   'P1004',
@@ -554,7 +577,7 @@ select throws_ok(
   'a variation-selector-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, '‍', '‍', 'UNCD22'
   )$$,
   'P1004',
@@ -562,7 +585,7 @@ select throws_ok(
   'a ZWJ-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, '​', '​', 'UNCD22'
   )$$,
   'P1004',
@@ -570,7 +593,7 @@ select throws_ok(
   'a ZERO WIDTH SPACE-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, '⁠', '⁠', 'UNCD22'
   )$$,
   'P1004',
@@ -578,7 +601,7 @@ select throws_ok(
   'a WORD JOINER-only nickname is rejected'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, '⁦Amy', '⁦amy', 'UNCD22'
   )$$,
   'P1004',
@@ -586,7 +609,7 @@ select throws_ok(
   'a leading bidi isolate is rejected beside visible text'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, 'Am‮y', 'am‮y', 'UNCD22'
   )$$,
   'P1004',
@@ -594,7 +617,7 @@ select throws_ok(
   'an embedded bidi override is rejected beside visible text'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, 'Amy؜', 'amy؜', 'UNCD22'
   )$$,
   'P1004',
@@ -603,10 +626,99 @@ select throws_ok(
 );
 
 select lives_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'cc000000-0000-4000-8000-00000000000c', null, 'Ａｍｙ', 'amy', 'UNCD22'
   )$$,
   'a supplied key matching NFKC plus lowercase normalization is accepted'
+);
+
+select lives_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c8000000-0000-4000-8000-000000000008',
+    repeat('A', 20),
+    repeat('a', 20),
+    'UNCD22'
+  ),
+  'twenty ASCII graphemes are accepted by the database boundary'
+);
+select throws_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    repeat('A', 21),
+    repeat('a', 21),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'twenty-one ASCII graphemes are rejected by the database boundary'
+);
+select lives_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c9000000-0000-4000-8000-000000000009',
+    repeat('✈️', 20),
+    repeat('✈️', 20),
+    'UNCD22'
+  ),
+  'twenty emoji variation-selector graphemes are accepted'
+);
+select throws_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    repeat('✈️', 21),
+    repeat('✈️', 21),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'twenty-one emoji variation-selector graphemes are rejected'
+);
+select lives_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'cf000000-0000-4000-8000-00000000000f',
+    repeat('é', 20),
+    repeat('é', 20),
+    'UNCD22'
+  ),
+  'twenty combining-mark graphemes are accepted'
+);
+select throws_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    repeat('é', 21),
+    repeat('é', 21),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'twenty-one combining-mark graphemes are rejected'
+);
+select lives_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c6000000-0000-4000-8000-000000000006',
+    repeat('👨‍👩‍👧‍👦', 20),
+    repeat('👨‍👩‍👧‍👦', 20),
+    'UNCD22'
+  ),
+  'twenty emoji family ZWJ graphemes are accepted'
+);
+select throws_ok(
+  format(
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
+    'c4000000-0000-4000-8000-000000000004',
+    repeat('👨‍👩‍👧‍👦', 21),
+    repeat('👨‍👩‍👧‍👦', 21),
+    'UNCD22'
+  ),
+  'P1004',
+  'invalid credential',
+  'twenty-one emoji family ZWJ graphemes are rejected'
 );
 reset role;
 select ok(
@@ -619,10 +731,10 @@ select ok(
   'nickname display and NFKC/lower collision key stay consistent with C1'
 );
 
-set local role service_role;
+set local role authenticated;
 select lives_ok(
   format(
-    'select * from public.join_room(%L::uuid, null, %L, %L, %L)',
+    'select * from pg_temp.join_room_as(%L::uuid, null, %L, %L, %L)',
     'cd000000-0000-4000-8000-00000000000d',
     'ﷺ' || repeat('️', 511),
     normalize('ﷺ', NFKC) || repeat('️', 511),
@@ -669,12 +781,12 @@ select set_config(
   true
 );
 
-set local role service_role;
+set local role authenticated;
 select set_config(
   'test.guest_a_participant_id',
   (
     select participant_id::text
-    from public.join_room(
+    from pg_temp.join_room_as(
       'c2000000-0000-4000-8000-000000000002',
       'join-token-secret',
       ' Alice ',
@@ -709,11 +821,11 @@ select ok(
   'the raw invite token is verified by digest and never persisted'
 );
 
-set local role service_role;
+set local role authenticated;
 select results_eq(
   $$
     select room_id, participant_id
-    from public.join_room(
+    from pg_temp.join_room_as(
       'c2000000-0000-4000-8000-000000000002',
       'join-token-secret',
       'Alice',
@@ -733,7 +845,7 @@ select set_config(
   'test.guest_b_participant_id',
   (
     select participant_id::text
-    from public.join_room(
+    from pg_temp.join_room_as(
       'c3000000-0000-4000-8000-000000000003',
       null,
       'Bob',
@@ -754,9 +866,9 @@ select ok(
   'join by normalized room code succeeds'
 );
 
-set local role service_role;
+set local role authenticated;
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'carol', null
   )$$,
   'P1004',
@@ -766,7 +878,7 @@ select throws_ok(
 select throws_ok(
   format(
     $$
-      select * from public.join_room(
+      select * from pg_temp.join_room_as(
         'c4000000-0000-4000-8000-000000000004',
         'join-token-secret', 'Carol', 'carol', %L
       )
@@ -779,7 +891,7 @@ select throws_ok(
 );
 select throws_ok(
   format(
-    $$select * from public.join_room(
+    $$select * from pg_temp.join_room_as(
       'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'not-carol', %L
     )$$,
     current_setting('test.join_room_code')
@@ -789,7 +901,7 @@ select throws_ok(
   'join independently rejects a mismatched nickname key'
 );
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c4000000-0000-4000-8000-000000000004', null, 'Carol', 'carol', 'IIIIII'
   )$$,
   'P1004',
@@ -798,7 +910,7 @@ select throws_ok(
 );
 select throws_ok(
   format(
-    $$select * from public.join_room(
+    $$select * from pg_temp.join_room_as(
       'c4000000-0000-4000-8000-000000000004', null, 'ALICE', 'alice', %L
     )$$,
     current_setting('test.join_room_code')
@@ -828,9 +940,9 @@ insert into public.participants (
   'host'
 );
 
-set local role service_role;
+set local role authenticated;
 select throws_ok(
-  $$select * from public.join_room(
+  $$select * from pg_temp.join_room_as(
     'c5000000-0000-4000-8000-000000000005',
     'draft-token-secret',
     'Dana',
@@ -864,14 +976,14 @@ select set_config(
   true
 );
 
-set local role service_role;
+set local role authenticated;
 do $fill_capacity$
 declare
   user_number integer;
 begin
   for user_number in 1..19 loop
     perform *
-    from public.join_room(
+    from pg_temp.join_room_as(
       (
         'f1000000-0000-4000-8000-'
         || lpad(user_number::text, 12, '0')
@@ -896,10 +1008,10 @@ select is(
   'the twentieth participant is accepted atomically'
 );
 
-set local role service_role;
+set local role authenticated;
 select throws_ok(
   format(
-    $$select * from public.join_room(
+    $$select * from pg_temp.join_room_as(
       'f1000000-0000-4000-8000-000000000020', null, 'Guest 20', 'guest 20', %L
     )$$,
     current_setting('test.capacity_room_code')
@@ -1914,6 +2026,40 @@ select throws_ok(
 );
 select throws_ok(
   $$
+    select public.abort_menu_image_upload(
+      'ad000000-0000-4000-8000-00000000000d',
+      'c5000000-0000-4000-8000-000000000005',
+      'ad600000-0000-4000-8000-000000000006'
+    )
+  $$,
+  '22023',
+  'room does not accept menu writes',
+  'upload abort is rejected after lock_room'
+);
+select throws_ok(
+  $$select * from public.claim_recognition_job(
+    'ad400000-0000-4000-8000-000000000004'
+  )$$,
+  '22023',
+  'room does not accept menu writes',
+  'recognition claim is rejected after lock_room'
+);
+select throws_ok(
+  $$
+    select public.fail_recognition_job(
+      'ad400000-0000-4000-8000-000000000004',
+      'ad500000-0000-4000-8000-000000000005',
+      true,
+      'provider_error',
+      '{"schemaVersion":1,"categories":[],"warnings":[]}'::jsonb
+    )
+  $$,
+  '22023',
+  'room does not accept menu writes',
+  'recognition failure is rejected after lock_room'
+);
+select throws_ok(
+  $$
     select *
     from public.create_menu_image_upload(
       'ad000000-0000-4000-8000-00000000000d',
@@ -2291,10 +2437,12 @@ as $$
 declare
   joined_participant_id uuid;
 begin
+  perform pg_catalog.set_config(
+    'request.jwt.claim.sub', p_user_id::text, true
+  );
   select participant_id
   into joined_participant_id
   from public.join_room(
-    p_user_id,
     null,
     p_nickname,
     p_nickname_key,
@@ -2390,10 +2538,10 @@ begin
       for update$$
   ) as gate(locked integer);
 
-  perform extensions.dblink_exec('c2_join_a', 'set role service_role');
+  perform extensions.dblink_exec('c2_join_a', 'set role authenticated');
   perform extensions.dblink_exec('c2_join_a', $$set statement_timeout = '8s'$$);
   perform extensions.dblink_exec('c2_join_a', $$set lock_timeout = '7s'$$);
-  perform extensions.dblink_exec('c2_join_b', 'set role service_role');
+  perform extensions.dblink_exec('c2_join_b', 'set role authenticated');
   perform extensions.dblink_exec('c2_join_b', $$set statement_timeout = '8s'$$);
   perform extensions.dblink_exec('c2_join_b', $$set lock_timeout = '7s'$$);
   select pid into first_pid

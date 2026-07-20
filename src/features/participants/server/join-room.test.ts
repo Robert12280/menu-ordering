@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const clientFactories = vi.hoisted(() => ({
-  createServiceRoleSupabaseClient: vi.fn(),
   createUserScopedSupabaseClient: vi.fn(),
 }));
 
@@ -35,9 +34,8 @@ function clientFixture({
     error: signInError,
   });
   const rpc = vi.fn().mockResolvedValue({ data: rpcData, error: rpcError });
-  const authClient = { auth: { getUser, signInAnonymously } };
-  const rpcClient = { rpc };
-  return { authClient, getUser, rpc, rpcClient, signInAnonymously };
+  const client = { auth: { getUser, signInAnonymously }, rpc };
+  return { client, getUser, rpc, signInAnonymously };
 }
 
 describe("joinRoom", () => {
@@ -46,7 +44,7 @@ describe("joinRoom", () => {
   });
 
   it("restores an existing identity with one normalized short-code RPC", async () => {
-    const { authClient, rpc, rpcClient, signInAnonymously } = clientFixture();
+    const { client, rpc, signInAnonymously } = clientFixture();
 
     await expect(
       joinRoom(
@@ -55,7 +53,7 @@ describe("joinRoom", () => {
           roomCode: " 2ab3cd ",
           p_user_id: "attacker-controlled-id",
         } as never,
-        { authClient, rpcClient } as never,
+        { client },
       ),
     ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
     expect(signInAnonymously).not.toHaveBeenCalled();
@@ -65,19 +63,18 @@ describe("joinRoom", () => {
       p_nickname: "Amy",
       p_nickname_key: "amy",
       p_room_code: "2AB3CD",
-      p_user_id: "user-id",
     });
   });
 
   it("signs in anonymously once before joining when identity is absent", async () => {
-    const { authClient, rpc, rpcClient, signInAnonymously } = clientFixture({
+    const { client, rpc, signInAnonymously } = clientFixture({
       currentUser: null,
     });
 
     await expect(
       joinRoom(
         { nickname: "小美", inviteToken: INVITE_TOKEN },
-        { authClient, rpcClient } as never,
+        { client },
       ),
     ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
     expect(signInAnonymously).toHaveBeenCalledOnce();
@@ -89,12 +86,11 @@ describe("joinRoom", () => {
       p_nickname: "小美",
       p_nickname_key: "小美",
       p_room_code: null,
-      p_user_id: "anonymous-id",
     });
   });
 
   it("stops safely when anonymous authentication fails", async () => {
-    const { authClient, rpc, rpcClient, signInAnonymously } = clientFixture({
+    const { client, rpc, signInAnonymously } = clientFixture({
       currentUser: null,
       signInError: { message: "sensitive auth detail" },
       signedInUser: null,
@@ -102,7 +98,7 @@ describe("joinRoom", () => {
 
     const result = joinRoom(
       { nickname: "小美", roomCode: "2AB3CD" },
-      { authClient, rpcClient } as never,
+      { client },
     );
 
     await expect(result).rejects.toMatchObject({ code: "auth_failed" });
@@ -117,10 +113,10 @@ describe("joinRoom", () => {
     { nickname: "小美", roomCode: "ABC1EF" },
     { nickname: "小美", inviteToken: "too-short" },
   ])("rejects an invalid or ambiguous credential before auth", async (input) => {
-    const { authClient, getUser, rpc, rpcClient } = clientFixture();
+    const { client, getUser, rpc } = clientFixture();
 
     await expect(
-      joinRoom(input as never, { authClient, rpcClient } as never),
+      joinRoom(input as never, { client }),
     ).rejects.toMatchObject({ code: "invalid_join_request" });
     expect(getUser).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
@@ -132,7 +128,7 @@ describe("joinRoom", () => {
     ["P1003", "room_unavailable"],
     ["P1004", "invalid_credential"],
   ])("maps RPC code %s without exposing its DB message", async (dbCode, code) => {
-    const { authClient, rpcClient } = clientFixture({
+    const { client } = clientFixture({
       rpcError: {
         code: dbCode,
         message: `sensitive db message ${INVITE_TOKEN}`,
@@ -141,7 +137,7 @@ describe("joinRoom", () => {
 
     const result = joinRoom(
       { nickname: "小美", roomCode: "2AB3CD" },
-      { authClient, rpcClient } as never,
+      { client },
     );
 
     await expect(result).rejects.toMatchObject({ code });
@@ -149,7 +145,7 @@ describe("joinRoom", () => {
   });
 
   it("maps an unexpected RPC failure to one fixed safe error", async () => {
-    const { authClient, rpcClient } = clientFixture({
+    const { client } = clientFixture({
       rpcError: {
         code: "XX999",
         message: `database exploded around ${INVITE_TOKEN}`,
@@ -158,24 +154,22 @@ describe("joinRoom", () => {
 
     const result = joinRoom(
       { nickname: "小美", roomCode: "2AB3CD" },
-      { authClient, rpcClient } as never,
+      { client },
     );
 
     await expect(result).rejects.toEqual(new JoinRoomError("join_failed"));
     await expect(result).rejects.not.toThrow(/database|0123456789abcdef/u);
   });
 
-  it("uses the request auth client and a separate service-role RPC client", async () => {
-    const { authClient, rpc, rpcClient } = clientFixture();
-    clientFactories.createUserScopedSupabaseClient.mockResolvedValue(authClient);
-    clientFactories.createServiceRoleSupabaseClient.mockReturnValue(rpcClient);
+  it("uses one request-scoped client for authentication and the RPC", async () => {
+    const { client, rpc } = clientFixture();
+    clientFactories.createUserScopedSupabaseClient.mockResolvedValue(client);
 
     await expect(
       joinRoom({ nickname: "小美", roomCode: "2AB3CD" }),
     ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
 
     expect(clientFactories.createUserScopedSupabaseClient).toHaveBeenCalledOnce();
-    expect(clientFactories.createServiceRoleSupabaseClient).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledOnce();
   });
 });

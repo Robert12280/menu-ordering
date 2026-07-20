@@ -15,6 +15,13 @@ declare
   visible_codepoint_found boolean := false;
   is_variation_selector boolean;
   is_default_ignorable boolean;
+  is_grapheme_extend boolean;
+  is_spacing_mark boolean;
+  is_extended_pictographic boolean;
+  grapheme_count integer := 0;
+  previous_codepoint_was_zwj boolean := false;
+  previous_non_extend_was_pictographic boolean := false;
+  pending_emoji_zwj boolean := false;
 begin
   normalized_display := pg_catalog.btrim(pg_catalog.regexp_replace(
     p_input, '[[:space:]]+', ' ', 'g'
@@ -44,6 +51,19 @@ begin
 
     is_variation_selector := codepoint_value between 65024 and 65039
       or codepoint_value between 917760 and 917999;
+    is_grapheme_extend := is_variation_selector
+      or codepoint_value between 768 and 879
+      or codepoint_value between 6832 and 6911
+      or codepoint_value between 7616 and 7679
+      or codepoint_value between 8400 and 8447
+      or codepoint_value between 65056 and 65071
+      or codepoint_value between 127995 and 127999;
+    is_spacing_mark := codepoint_value in (2307, 2363)
+      or codepoint_value between 2366 and 2368
+      or codepoint_value between 2377 and 2380
+      or codepoint_value between 2382 and 2383;
+    is_extended_pictographic := codepoint_value between 9728 and 10175
+      or codepoint_value between 126976 and 129791;
     is_default_ignorable := codepoint_value in (173, 847, 6158, 8203, 8204,
         8205, 8288, 12644, 65279, 65440)
       or codepoint_value between 4447 and 4448
@@ -68,9 +88,32 @@ begin
       and not is_variation_selector then
       visible_codepoint_found := true;
     end if;
+
+    if codepoint_value = 8205 then
+      if grapheme_count = 0 then
+        grapheme_count := 1;
+      end if;
+      pending_emoji_zwj := previous_non_extend_was_pictographic;
+      previous_non_extend_was_pictographic := false;
+    elsif is_grapheme_extend or is_spacing_mark then
+      if grapheme_count = 0 then
+        grapheme_count := 1;
+      end if;
+      if previous_codepoint_was_zwj then
+        pending_emoji_zwj := false;
+      end if;
+    else
+      if not (pending_emoji_zwj and is_extended_pictographic) then
+        grapheme_count := grapheme_count + 1;
+      end if;
+      pending_emoji_zwj := false;
+      previous_non_extend_was_pictographic := is_extended_pictographic;
+    end if;
+
+    previous_codepoint_was_zwj := codepoint_value = 8205;
   end loop;
 
-  if not visible_codepoint_found then
+  if not visible_codepoint_found or grapheme_count not between 1 and 20 then
     raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
@@ -345,10 +388,9 @@ begin
 end;
 $$;
 
-drop function if exists public.join_room(text, text, text, text);
+drop function if exists public.join_room(uuid, text, text, text, text);
 
 create function public.join_room(
-  p_user_id uuid,
   p_invite_token text,
   p_nickname text,
   p_nickname_key text,
@@ -360,7 +402,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  caller_id uuid := p_user_id;
+  caller_id uuid := auth.uid();
   target_room public.rooms%rowtype;
   normalized_nickname text;
   computed_nickname_key text;
@@ -590,6 +632,75 @@ begin
 end;
 $$;
 
+create or replace function public.abort_menu_image_upload(
+  p_room_id uuid,
+  p_host_user_id uuid,
+  p_image_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_status public.room_status;
+  reservation public.menu_image_upload_reservations%rowtype;
+  canonical_storage_path text;
+begin
+  if p_room_id is null or p_host_user_id is null or p_image_id is null then
+    return false;
+  end if;
+
+  select rooms.status
+  into target_room_status
+  from public.rooms
+  where rooms.id = p_room_id
+  for update;
+
+  if not found then
+    return false;
+  end if;
+
+  if target_room_status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  canonical_storage_path := p_room_id::text || '/' || p_image_id::text;
+
+  select *
+  into reservation
+  from public.menu_image_upload_reservations
+  where menu_image_upload_reservations.image_id = p_image_id
+  for update;
+
+  if not found then
+    return false;
+  end if;
+
+  if reservation.room_id is distinct from p_room_id
+    or reservation.host_user_id is distinct from p_host_user_id
+    or reservation.storage_path is distinct from canonical_storage_path then
+    raise exception using
+      errcode = '42501',
+      message = 'upload reservation not owned by host';
+  end if;
+
+  if reservation.state = 'confirmed' then
+    return false;
+  end if;
+
+  if reservation.state = 'prepared' then
+    update public.menu_image_upload_reservations
+    set state = 'aborted'
+    where menu_image_upload_reservations.image_id = p_image_id;
+  end if;
+
+  return true;
+end;
+$$;
+
 create or replace function public.create_menu_image_upload(
   p_room_id uuid,
   p_host_user_id uuid,
@@ -782,6 +893,142 @@ begin
 end;
 $$;
 
+create or replace function public.claim_recognition_job(p_job_id uuid)
+returns table (
+  outcome text,
+  job_id uuid,
+  room_id uuid,
+  image_id uuid,
+  storage_path text,
+  processing_token uuid,
+  attempt_count smallint
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_room_status public.room_status;
+  target_job public.recognition_jobs%rowtype;
+  target_image public.menu_images%rowtype;
+  new_token uuid;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then
+    return query select
+      'skipped'::text, null::uuid, null::uuid, null::uuid,
+      null::text, null::uuid, null::smallint;
+    return;
+  end if;
+
+  select rooms.status
+  into target_room_status
+  from public.rooms
+  where rooms.id = target_room_id
+  for update;
+
+  if not found then
+    return query select
+      'skipped'::text, null::uuid, null::uuid, null::uuid,
+      null::text, null::uuid, null::smallint;
+    return;
+  end if;
+
+  if target_room_status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status in ('completed', 'failed') then
+    return query select
+      'skipped'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  if target_job.status = 'processing'
+    and target_job.lease_expires_at > now() then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  if exists (
+    select 1
+    from public.recognition_jobs as other_job
+    where other_job.room_id = target_job.room_id
+      and other_job.id <> target_job.id
+      and other_job.status = 'processing'
+      and other_job.lease_expires_at > now()
+  ) then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  select *
+  into target_image
+  from public.menu_images
+  where menu_images.room_id = target_job.room_id
+    and menu_images.id = target_job.image_id;
+
+  new_token := extensions.gen_random_uuid();
+  update public.recognition_jobs
+  set status = 'processing',
+      processing_token = new_token,
+      lease_expires_at = now() + interval '5 minutes',
+      failure_reason = null
+  where recognition_jobs.id = target_job.id
+    and (
+      recognition_jobs.status = 'queued'
+      or (
+        recognition_jobs.status = 'processing'
+        and recognition_jobs.lease_expires_at <= now()
+      )
+    );
+
+  if not found then
+    return query select
+      'busy'::text, target_job.id, target_job.room_id, target_job.image_id,
+      null::text, null::uuid, target_job.attempt_count;
+    return;
+  end if;
+
+  update public.menu_images
+  set recognition_status = 'processing',
+      failure_reason = null
+  where menu_images.id = target_job.image_id;
+
+  update public.rooms
+  set status = 'recognizing'
+  where rooms.id = target_job.room_id
+    and rooms.status in ('draft', 'recognizing');
+
+  return query select
+    'claimed'::text,
+    target_job.id,
+    target_job.room_id,
+    target_job.image_id,
+    target_image.storage_path,
+    new_token,
+    target_job.attempt_count;
+end;
+$$;
+
 create or replace function public.complete_recognition_job(
   p_job_id uuid,
   p_processing_token uuid,
@@ -873,6 +1120,108 @@ begin
   end if;
 
   return true;
+end;
+$$;
+
+create or replace function public.fail_recognition_job(
+  p_job_id uuid,
+  p_processing_token uuid,
+  p_retryable boolean,
+  p_failure_reason text,
+  p_merged_result jsonb
+)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room_id uuid;
+  target_room_status public.room_status;
+  target_job public.recognition_jobs%rowtype;
+  next_attempt smallint;
+  next_status text;
+begin
+  select recognition_jobs.room_id
+  into target_room_id
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id;
+
+  if not found then return 'lost'; end if;
+
+  select rooms.status
+  into target_room_status
+  from public.rooms
+  where rooms.id = target_room_id
+  for update;
+
+  if not found then return 'lost'; end if;
+
+  if target_room_status not in ('draft', 'recognizing', 'reviewing') then
+    raise exception using
+      errcode = '22023',
+      message = 'room does not accept menu writes';
+  end if;
+
+  select *
+  into target_job
+  from public.recognition_jobs
+  where recognition_jobs.id = p_job_id
+  for update;
+
+  if target_job.status <> 'processing'
+    or target_job.processing_token is distinct from p_processing_token then
+    return 'lost';
+  end if;
+
+  next_attempt := target_job.attempt_count + 1;
+  if p_retryable and next_attempt < 3 then
+    next_status := 'queued';
+  else
+    next_status := 'failed';
+  end if;
+
+  update public.recognition_jobs
+  set status = next_status,
+      attempt_count = next_attempt,
+      processing_token = null,
+      lease_expires_at = null,
+      failure_reason = left(coalesce(p_failure_reason, 'provider_error'), 100),
+      warnings = case
+        when next_status = 'failed' and p_merged_result is not null
+          then p_merged_result->'warnings'
+        else recognition_jobs.warnings
+      end
+  where recognition_jobs.id = p_job_id
+    and recognition_jobs.processing_token = p_processing_token;
+
+  update public.menu_images
+  set recognition_status = case
+        when next_status = 'queued' then 'pending'
+        else 'failed'
+      end,
+      failure_reason = left(coalesce(p_failure_reason, 'provider_error'), 100)
+  where menu_images.id = target_job.image_id;
+
+  if next_status = 'failed'
+    and not exists (
+      select 1 from public.recognition_jobs
+      where recognition_jobs.room_id = target_job.room_id
+        and recognition_jobs.status not in ('completed', 'failed')
+    ) then
+    if p_merged_result is null then
+      raise exception using
+        errcode = '22023',
+        message = 'terminal room requires merged recognition draft';
+    end if;
+    perform public.replace_room_menu_draft(target_job.room_id, p_merged_result);
+    update public.rooms
+    set status = 'reviewing'
+    where rooms.id = target_job.room_id
+      and rooms.status = 'recognizing';
+  end if;
+
+  return case when next_status = 'queued' then 'retryable' else 'failed' end;
 end;
 $$;
 
@@ -1507,8 +1856,8 @@ grant select on public.room_notices to authenticated;
 revoke all on function public.is_room_member(uuid) from public, anon;
 revoke all on function public.is_room_host(uuid) from public, anon;
 revoke all on function public.current_participant_id(uuid) from public, anon;
-revoke all on function public.join_room(uuid, text, text, text, text)
-from public, anon, authenticated;
+revoke all on function public.join_room(text, text, text, text)
+from public, anon, authenticated, service_role;
 revoke all on function public.room_snapshot(uuid) from public, anon;
 revoke all on function public.upsert_order_line(
   uuid, uuid, uuid[], integer, bigint, uuid
@@ -1521,8 +1870,8 @@ revoke all on function public.lock_room(uuid, bigint) from public, anon;
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_room_host(uuid) to authenticated;
 grant execute on function public.current_participant_id(uuid) to authenticated;
-grant execute on function public.join_room(uuid, text, text, text, text)
-to service_role;
+grant execute on function public.join_room(text, text, text, text)
+to authenticated;
 grant execute on function public.room_snapshot(uuid) to authenticated;
 grant execute on function public.upsert_order_line(
   uuid, uuid, uuid[], integer, bigint, uuid
