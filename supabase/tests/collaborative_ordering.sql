@@ -1,6 +1,6 @@
 begin;
 
-select plan(133);
+select plan(135);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -217,6 +217,28 @@ select ok(
   ), false),
   'only service_role may execute the join RPC'
 );
+
+set local role authenticated;
+select throws_ok(
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Amy', 'amy', 'UNCD22'
+  )$$,
+  '42501',
+  'permission denied for function join_room',
+  'authenticated cannot directly call the service-only join RPC'
+);
+reset role;
+
+set local role anon;
+select throws_ok(
+  $$select * from public.join_room(
+    'c4000000-0000-4000-8000-000000000004', null, 'Amy', 'amy', 'UNCD22'
+  )$$,
+  '42501',
+  'permission denied for function join_room',
+  'anon cannot directly call the service-only join RPC'
+);
+reset role;
 
 select ok(
   (
@@ -669,6 +691,7 @@ select ok(
       and id = current_setting('test.guest_a_participant_id')::uuid
       and nickname = 'Alice'
       and nickname_key = 'alice'
+      and user_id = 'c2000000-0000-4000-8000-000000000002'
       and role = 'guest'
     from public.participants
     where id = current_setting('test.guest_a_participant_id')::uuid

@@ -1497,7 +1497,6 @@ revoke all on public.room_notices from public, anon, authenticated;
 
 grant select (id, room_id, nickname, role, created_at)
 on public.participants to authenticated;
-grant select on public.participants to service_role;
 grant select on public.order_lines to authenticated;
 grant select on public.order_line_options to authenticated;
 grant select (
