@@ -135,17 +135,14 @@ export async function connectRoomChannel({
 
     const replayResult = await replay(beforeReplay, signal);
     if (!isActive()) return false;
-    if (
-      beforeReplay.status !== "open" ||
-      (isRecord(replayResult) && replayResult.reason === "無法同步：點餐已結束")
-    ) {
-      onStatus?.("locked");
-      return false;
-    }
 
     const afterReplay = await loadAndApplySnapshot();
     if (!afterReplay || !isActive()) return false;
-    if (afterReplay.status !== "open") {
+    if (
+      beforeReplay.status !== "open" ||
+      afterReplay.status !== "open" ||
+      (isRecord(replayResult) && replayResult.reason === "無法同步：點餐已結束")
+    ) {
       onStatus?.("locked");
       return false;
     }

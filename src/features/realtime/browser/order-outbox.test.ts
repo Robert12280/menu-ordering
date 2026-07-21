@@ -91,6 +91,25 @@ describe("OrderOutbox", () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
+  it("returns locked after a successful mutation is followed by a 423 response", async () => {
+    const first = input("30000000-0000-4000-8000-000000000003");
+    const second = input("30000000-0000-4000-8000-000000000004");
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response(200, { line: { id: "line-first" } }))
+      .mockResolvedValueOnce(response(423, { error: { code: "room_locked" } }));
+    const outbox = new OrderOutbox({ roomId: ROOM_ID, participantId: PARTICIPANT_ID, fetcher });
+    outbox.enqueue(first);
+    outbox.enqueue(second);
+
+    await expect(outbox.replay(snapshot())).resolves.toEqual({
+      replayed: [{ id: "line-first" }],
+      discarded: 1,
+      reason: "無法同步：點餐已結束",
+    });
+    expect(outbox.entries()).toEqual([]);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
   it("rebases a 409 conflict onto the latest trusted line version", async () => {
     const pending = input("30000000-0000-4000-8000-000000000003", 2);
     const latestLine = { id: "line-1", version: 7 };

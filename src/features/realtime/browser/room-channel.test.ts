@@ -129,6 +129,50 @@ describe("connectRoomChannel", () => {
     ]);
   });
 
+  it("applies the final snapshot before reporting a partial replay lock", async () => {
+    const order: string[] = [];
+    const harness = channelHarness(order);
+    const onSnapshot = vi.fn((value: RoomSnapshot) => order.push(`apply:${value.version}`));
+    const onStatus = vi.fn((status: string) => order.push(`status:${status}`));
+    const loadSnapshot = vi.fn()
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:5");
+        return snapshot(5);
+      })
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:6");
+        return snapshot(6, "locked");
+      });
+
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay: async () => {
+        order.push("replay");
+        return {
+          replayed: [{ id: "line-first" }],
+          discarded: 1,
+          reason: "無法同步：點餐已結束",
+        };
+      },
+      onSnapshot,
+      onStatus,
+    });
+
+    expect(order).toEqual([
+      "status:syncing",
+      "snapshot:5",
+      "apply:5",
+      "replay",
+      "snapshot:6",
+      "apply:6",
+      "status:locked",
+    ]);
+    expect(harness.client.channel).not.toHaveBeenCalled();
+  });
+
   it("runs one full recovery before settling a same-channel re-subscription", async () => {
     const order: string[] = [];
     const harness = channelHarness(order);
