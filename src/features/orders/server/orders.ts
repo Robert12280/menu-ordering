@@ -60,12 +60,27 @@ const upsertResultSchema = z.object({
   line: orderLineSchema,
 });
 
+const staleResultSchema = z.object({
+  outcome: z.literal("stale"),
+  line: orderLineSchema,
+});
+
+const upsertMutationResultSchema = z.discriminatedUnion("outcome", [
+  upsertResultSchema,
+  staleResultSchema,
+]);
+
 const deleteResultSchema = z.object({
   outcome: z.literal("deleted"),
   orderLineId: z.string().uuid(),
   participantId: z.string().uuid(),
   version: z.number().int().positive(),
 });
+
+const deleteMutationResultSchema = z.discriminatedUnion("outcome", [
+  deleteResultSchema,
+  staleResultSchema,
+]);
 
 function toOrderLineView(line: z.infer<typeof orderLineSchema>): OrderLineView {
   return {
@@ -82,18 +97,7 @@ function toOrderLineView(line: z.infer<typeof orderLineSchema>): OrderLineView {
   };
 }
 
-function staleLineFromDetails(details: unknown) {
-  if (typeof details !== "string") return undefined;
-  try {
-    const parsed = JSON.parse(details) as { line?: unknown };
-    const line = orderLineSchema.safeParse(parsed.line);
-    return line.success ? toOrderLineView(line.data) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function mapRpcError(error: { code?: string; details?: string } | null) {
+function mapRpcError(error: { code?: string } | null) {
   const code = error?.code;
   if (code === "42501") return new OrderMutationError("unauthorized");
   if (code === "P2001" || code === "P2007") {
@@ -101,9 +105,7 @@ function mapRpcError(error: { code?: string; details?: string } | null) {
   }
   if (code === "P2006") return new OrderMutationError("not_found");
   if (code === "P2002") return new OrderMutationError("locked");
-  if (code === "P2003") {
-    return new OrderMutationError("stale_version", staleLineFromDetails(error?.details));
-  }
+  if (code === "P2003") return new OrderMutationError("mutation_failed");
   if (code === "P2004" || code === "P2005" || code === "P2009") {
     return new OrderMutationError("invalid_order");
   }
@@ -136,8 +138,14 @@ export async function saveOrderLine(input: SaveOrderLineInput): Promise<OrderLin
   }
   if (result.error) throw mapRpcError(result.error);
 
-  const parsed = upsertResultSchema.safeParse(result.data);
+  const parsed = upsertMutationResultSchema.safeParse(result.data);
   if (!parsed.success) throw new OrderMutationError("mutation_failed");
+  if (parsed.data.outcome === "stale") {
+    throw new OrderMutationError(
+      "stale_version",
+      toOrderLineView(parsed.data.line),
+    );
+  }
   return toOrderLineView(parsed.data.line);
 }
 
@@ -158,8 +166,14 @@ export async function removeOrderLine(
   }
   if (result.error) throw mapRpcError(result.error);
 
-  const parsed = deleteResultSchema.safeParse(result.data);
+  const parsed = deleteMutationResultSchema.safeParse(result.data);
   if (!parsed.success) throw new OrderMutationError("mutation_failed");
+  if (parsed.data.outcome === "stale") {
+    throw new OrderMutationError(
+      "stale_version",
+      toOrderLineView(parsed.data.line),
+    );
+  }
   return {
     orderLineId: parsed.data.orderLineId,
     participantId: parsed.data.participantId,

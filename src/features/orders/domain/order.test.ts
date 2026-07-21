@@ -143,6 +143,17 @@ describe("local order helpers", () => {
     await expect(optionSignature(reversed)).resolves.toBe(await optionSignature(ordered));
   });
 
+  it("uses option id as the secondary canonical sort within one group", async () => {
+    const reversed = [
+      { groupId: OPTIONAL_MANY_GROUP_ID, optionId: OPTIONAL_MANY_B_ID },
+      { groupId: OPTIONAL_MANY_GROUP_ID, optionId: OPTIONAL_MANY_A_ID },
+    ];
+    const ordered = [...reversed].reverse();
+
+    expect(canonicalizeOptions(reversed)).toEqual(ordered);
+    await expect(optionSignature(reversed)).resolves.toBe(await optionSignature(ordered));
+  });
+
   it("calculates the local base-plus-delta estimate", () => {
     expect(
       calculateUnitPrice(item, [

@@ -1321,7 +1321,7 @@ begin
   end if;
 
   if p_expected_version is null or p_expected_version < 0 then
-    raise exception using errcode = 'P2003', message = 'stale order version';
+    raise exception using errcode = 'P2004', message = 'invalid order selection';
   end if;
 
   select menu_items.base_price_twd
@@ -1394,7 +1394,30 @@ begin
 
   if found then
     if target_line.version <> p_expected_version then
-      raise exception using errcode = 'P2003', message = 'stale order version';
+      return pg_catalog.jsonb_build_object(
+        'outcome', 'stale',
+        'line', pg_catalog.jsonb_build_object(
+          'id', target_line.id,
+          'roomId', target_line.room_id,
+          'participantId', target_line.participant_id,
+          'itemId', target_line.item_id,
+          'optionSignature', target_line.option_signature,
+          'quantity', target_line.quantity,
+          'unitPriceTwd', target_line.unit_price_twd,
+          'version', target_line.version,
+          'options', coalesce((
+            select pg_catalog.jsonb_agg(
+              pg_catalog.jsonb_build_object(
+                'optionGroupId', order_line_options.option_group_id,
+                'optionId', order_line_options.option_id
+              )
+              order by order_line_options.option_group_id, order_line_options.option_id
+            )
+            from public.order_line_options
+            where order_line_options.order_line_id = target_line.id
+          ), '[]'::jsonb)
+        )
+      );
     end if;
 
     previous_price := target_line.unit_price_twd;
@@ -1424,7 +1447,7 @@ begin
     end if;
   else
     if p_expected_version <> 0 then
-      raise exception using errcode = 'P2003', message = 'stale order version';
+      raise exception using errcode = 'P2006', message = 'order target not found';
     end if;
 
     insert into public.order_lines (
@@ -1591,7 +1614,30 @@ begin
   end if;
 
   if p_expected_version is null or target_line.version <> p_expected_version then
-    raise exception using errcode = 'P2003', message = 'stale order version';
+    return pg_catalog.jsonb_build_object(
+      'outcome', 'stale',
+      'line', pg_catalog.jsonb_build_object(
+        'id', target_line.id,
+        'roomId', target_line.room_id,
+        'participantId', target_line.participant_id,
+        'itemId', target_line.item_id,
+        'optionSignature', target_line.option_signature,
+        'quantity', target_line.quantity,
+        'unitPriceTwd', target_line.unit_price_twd,
+        'version', target_line.version,
+        'options', coalesce((
+          select pg_catalog.jsonb_agg(
+            pg_catalog.jsonb_build_object(
+              'optionGroupId', order_line_options.option_group_id,
+              'optionId', order_line_options.option_id
+            )
+            order by order_line_options.option_group_id, order_line_options.option_id
+          )
+          from public.order_line_options
+          where order_line_options.order_line_id = target_line.id
+        ), '[]'::jsonb)
+      )
+    );
   end if;
 
   delete_result := pg_catalog.jsonb_build_object(

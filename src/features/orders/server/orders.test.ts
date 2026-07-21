@@ -98,11 +98,66 @@ describe("order mutations", () => {
     });
   });
 
+  it("returns a validated fresh line from a stale upsert envelope", async () => {
+    rpc.mockResolvedValue({
+      data: { outcome: "stale", line: trustedLine },
+      error: null,
+    });
+
+    const mutation = saveOrderLine({
+      roomId: ROOM_ID,
+      mutationId: MUTATION_ID,
+      itemId: ITEM_ID,
+      selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
+      quantity: 2,
+      expectedVersion: 2,
+    });
+
+    await expect(mutation).rejects.toEqual(
+      new OrderMutationError("stale_version", {
+        id: LINE_ID,
+        participantId: PARTICIPANT_ID,
+        itemId: ITEM_ID,
+        selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
+        quantity: 2,
+        unitPriceTwd: 90,
+        version: 3,
+      }),
+    );
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a validated fresh line from a stale delete envelope", async () => {
+    rpc.mockResolvedValue({
+      data: { outcome: "stale", line: trustedLine },
+      error: null,
+    });
+
+    const mutation = removeOrderLine({
+      roomId: ROOM_ID,
+      lineId: LINE_ID,
+      mutationId: MUTATION_ID,
+      expectedVersion: 2,
+    });
+
+    await expect(mutation).rejects.toEqual(
+      new OrderMutationError("stale_version", {
+        id: LINE_ID,
+        participantId: PARTICIPANT_ID,
+        itemId: ITEM_ID,
+        selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
+        quantity: 2,
+        unitPriceTwd: 90,
+        version: 3,
+      }),
+    );
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["42501", "unauthorized"],
     ["P2001", "forbidden"],
     ["P2002", "locked"],
-    ["P2003", "stale_version"],
     ["P2004", "invalid_order"],
     ["P2005", "invalid_order"],
   ] as const)("maps RPC %s to fixed %s", async (rpcCode, code) => {
@@ -118,6 +173,28 @@ describe("order mutations", () => {
         expectedVersion: 0,
       }),
     ).rejects.toEqual(new OrderMutationError(code));
+  });
+
+  it("does not trust a bare stale database error without a fresh line", async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: {
+        code: "P2003",
+        message: "private database detail",
+        details: JSON.stringify({ line: trustedLine }),
+      },
+    });
+
+    await expect(
+      saveOrderLine({
+        roomId: ROOM_ID,
+        mutationId: MUTATION_ID,
+        itemId: ITEM_ID,
+        selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
+        quantity: 2,
+        expectedVersion: 2,
+      }),
+    ).rejects.toEqual(new OrderMutationError("mutation_failed"));
   });
 
   it("rejects unauthenticated callers before the RPC", async () => {

@@ -93,6 +93,17 @@ describe("POST /api/rooms/:roomId/orders", () => {
     await expect(response.json()).resolves.toEqual({ error: { code: "stale_version" }, line });
   });
 
+  it("does not return a stale conflict without a trusted fresh line", async () => {
+    saveOrderLine.mockRejectedValue(new OrderMutationError("stale_version"));
+
+    const response = await POST(request(), context());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "order_request_failed" },
+    });
+  });
+
   it("runs mutation metadata checks before the order mutation", async () => {
     const response = await POST(request(body, { origin: "https://evil.test" }), context());
 

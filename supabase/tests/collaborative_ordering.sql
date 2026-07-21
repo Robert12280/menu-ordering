@@ -1,6 +1,6 @@
 begin;
 
-select plan(146);
+select plan(147);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -1418,26 +1418,43 @@ select set_config(
   'c2000000-0000-4000-8000-000000000002',
   true
 );
-select throws_ok(
-  format(
-    $$
-      select public.upsert_order_line(
-        %L::uuid,
-        'd3000000-0000-4000-8000-000000000003',
-        array[
-          'da000000-0000-4000-8000-00000000000a'::uuid,
-          'dc000000-0000-4000-8000-00000000000c'::uuid
-        ],
-        4,
-        1,
-        'e3000000-0000-4000-8000-000000000003'
-      )
-    $$,
-    current_setting('test.join_room_id')
-  ),
-  'P2003',
-  'stale order version',
-  'a stale expected version cannot overwrite the current line'
+select set_config(
+  'test.stale_upsert_result',
+  public.upsert_order_line(
+    current_setting('test.join_room_id')::uuid,
+    'd3000000-0000-4000-8000-000000000003',
+    array[
+      'da000000-0000-4000-8000-00000000000a'::uuid,
+      'dc000000-0000-4000-8000-00000000000c'::uuid
+    ],
+    4,
+    1,
+    'e3000000-0000-4000-8000-000000000003'
+  )::text,
+  true
+);
+select ok(
+  current_setting('test.stale_upsert_result')::jsonb @> '{
+    "outcome":"stale",
+    "line":{
+      "quantity":3,
+      "unitPriceTwd":115,
+      "version":2,
+      "options":[
+        {
+          "optionGroupId":"d6000000-0000-4000-8000-000000000006",
+          "optionId":"da000000-0000-4000-8000-00000000000a"
+        },
+        {
+          "optionGroupId":"d7000000-0000-4000-8000-000000000007",
+          "optionId":"dc000000-0000-4000-8000-00000000000c"
+        }
+      ]
+    }
+  }'::jsonb
+  and current_setting('test.stale_upsert_result')::jsonb #>> '{line,id}'
+    = current_setting('test.second_order_result')::jsonb #>> '{line,id}',
+  'a stale upsert returns the fresh trusted line without overwriting it'
 );
 select throws_ok(
   format(
@@ -1610,6 +1627,40 @@ select ok(
     current_setting('test.required_only_result')::jsonb #> '{line,options}'
   ) = 1,
   'an optional group may be omitted while required bounds still hold'
+);
+
+select set_config(
+  'test.stale_delete_result',
+  public.delete_order_line(
+    current_setting('test.join_room_id')::uuid,
+    (current_setting('test.first_order_result')::jsonb #>> '{line,id}')::uuid,
+    1,
+    'ed000000-0000-4000-8000-00000000000d'
+  )::text,
+  true
+);
+select ok(
+  current_setting('test.stale_delete_result')::jsonb @> '{
+    "outcome":"stale",
+    "line":{
+      "quantity":3,
+      "unitPriceTwd":115,
+      "version":2,
+      "options":[
+        {
+          "optionGroupId":"d6000000-0000-4000-8000-000000000006",
+          "optionId":"da000000-0000-4000-8000-00000000000a"
+        },
+        {
+          "optionGroupId":"d7000000-0000-4000-8000-000000000007",
+          "optionId":"dc000000-0000-4000-8000-00000000000c"
+        }
+      ]
+    }
+  }'::jsonb
+  and current_setting('test.stale_delete_result')::jsonb #>> '{line,id}'
+    = current_setting('test.second_order_result')::jsonb #>> '{line,id}',
+  'a stale delete returns the fresh trusted line without deleting it'
 );
 
 select set_config(

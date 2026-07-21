@@ -34,11 +34,9 @@ function orderErrorResponse(error: unknown) {
       invalid_order: { status: 400, responseCode: "invalid_order" },
       locked: { status: 423, responseCode: "room_locked" },
     };
-    if (error.code === "stale_version") {
+    if (error.code === "stale_version" && error.latestLine) {
       return NextResponse.json(
-        error.latestLine
-          ? { error: { code: "stale_version" }, line: error.latestLine }
-          : { error: { code: "stale_version" } },
+        { error: { code: "stale_version" }, line: error.latestLine },
         { status: 409 },
       );
     }
