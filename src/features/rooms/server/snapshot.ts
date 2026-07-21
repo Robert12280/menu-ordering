@@ -158,6 +158,7 @@ export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
     roomId: parsed.data.room.id,
     version: parsed.data.room.version,
     status: parsed.data.room.status,
+    currentParticipantId: parsed.data.currentParticipantId,
     categories: parsed.data.menu.categories
       .sort(byPosition)
       .map((category) => ({

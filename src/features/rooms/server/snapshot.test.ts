@@ -161,6 +161,7 @@ describe("getRoomSnapshot", () => {
       roomId: ROOM_ID,
       version: 7,
       status: "open",
+      currentParticipantId: PARTICIPANT_ID,
       categories: [
         {
           id: "90000000-0000-4000-8000-000000000009",

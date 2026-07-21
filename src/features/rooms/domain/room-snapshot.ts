@@ -18,6 +18,7 @@ export interface RoomNoticeView {
 }
 
 export interface RoomSnapshot extends MenuSnapshot {
+  currentParticipantId: string;
   members: RoomMember[];
   orderLines: OrderLineView[];
   notices: RoomNoticeView[];
