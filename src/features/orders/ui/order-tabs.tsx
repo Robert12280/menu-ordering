@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -13,6 +14,11 @@ import {
   type OrderLineView,
   type SelectedOption,
 } from "@/features/orders/domain/order";
+import { OrderOutbox } from "@/features/realtime/browser/order-outbox";
+import {
+  connectRoomChannel,
+  type RoomSyncStatus,
+} from "@/features/realtime/browser/room-channel";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { ItemCustomizer } from "./item-customizer";
 import { MenuBrowser } from "./menu-browser";
@@ -29,6 +35,7 @@ interface OrderTabsProps {
   initialSnapshot: RoomSnapshot;
   saveLine: (input: OrderLineInput) => Promise<OrderLineView>;
   removeLine: (input: RemoveLineInput) => Promise<unknown>;
+  enableRealtime?: boolean;
 }
 
 interface CustomizerTarget {
@@ -51,19 +58,33 @@ function lineTotal(line: OrderLineView) {
   return line.quantity * line.unitPriceTwd;
 }
 
-export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsProps) {
+export function OrderTabs({
+  initialSnapshot,
+  saveLine,
+  removeLine,
+  enableRealtime = false,
+}: OrderTabsProps) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [selectedTab, setSelectedTab] = useState<TabId>("menu");
   const [customizer, setCustomizer] = useState<CustomizerTarget | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
+  const [syncStatus, setSyncStatus] = useState<RoomSyncStatus | null>(
+    enableRealtime ? "syncing" : null,
+  );
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const snapshotRef = useRef(snapshot);
+  const outboxRef = useRef<OrderOutbox | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     menu: null,
     everyone: null,
     mine: null,
   });
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
 
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
@@ -86,7 +107,7 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
   const myAmount = myLines.reduce((total, line) => total + lineTotal(line), 0);
   const roomLocked = snapshot.status !== "open";
 
-  function markChanged(lineId: string) {
+  const markChanged = useCallback((lineId: string) => {
     setHighlighted((current) => new Set(current).add(lineId));
     const timer = setTimeout(() => {
       setHighlighted((current) => {
@@ -97,7 +118,95 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
       timers.current.delete(timer);
     }, 1800);
     timers.current.add(timer);
-  }
+  }, []);
+
+  const applySnapshot = useCallback(
+    (nextSnapshot: RoomSnapshot) => {
+      const previousLines = new Map(
+        snapshotRef.current.orderLines.map((line) => [line.id, line]),
+      );
+      const changedLineIds = nextSnapshot.orderLines
+        .filter((line) => previousLines.get(line.id)?.version !== line.version)
+        .map((line) => line.id);
+      snapshotRef.current = nextSnapshot;
+      setSnapshot(nextSnapshot);
+      changedLineIds.forEach(markChanged);
+    },
+    [markChanged],
+  );
+
+  useEffect(() => {
+    if (!enableRealtime) return;
+
+    let disposed = false;
+    let disconnect: (() => Promise<void>) | undefined;
+    let connectionGeneration = 0;
+    const outbox = new OrderOutbox({
+      roomId: initialSnapshot.roomId,
+      participantId: initialSnapshot.currentParticipantId,
+    });
+    outboxRef.current = outbox;
+
+    const loadSnapshot = async () => {
+      const response = await fetch(
+        `/api/rooms/${initialSnapshot.roomId}/snapshot`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (!response.ok) throw new Error(`snapshot_failed:${response.status}`);
+      return (await response.json()) as RoomSnapshot;
+    };
+
+    const start = async () => {
+      const generation = ++connectionGeneration;
+      if (disconnect) await disconnect();
+      try {
+        const nextDisconnect = await connectRoomChannel({
+          roomId: initialSnapshot.roomId,
+          participantId: initialSnapshot.currentParticipantId,
+          loadSnapshot,
+          replay: (latestSnapshot) => outbox.replay(latestSnapshot),
+          onSnapshot: applySnapshot,
+          onPresence: (onlineParticipantIds) => {
+            const online = new Set(onlineParticipantIds);
+            setSnapshot((current) => {
+              const next = {
+                ...current,
+                members: current.members.map((member) => ({
+                  ...member,
+                  online: online.has(member.id),
+                })),
+              };
+              snapshotRef.current = next;
+              return next;
+            });
+          },
+          onStatus: setSyncStatus,
+        });
+        if (disposed || generation !== connectionGeneration) {
+          await nextDisconnect();
+          return;
+        }
+        disconnect = nextDisconnect;
+      } catch {
+        if (!disposed) setSyncStatus("offline");
+      }
+    };
+
+    const handleOffline = () => setSyncStatus("offline");
+    const handleOnline = () => void start();
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    void start();
+
+    return () => {
+      disposed = true;
+      connectionGeneration += 1;
+      outboxRef.current = null;
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      void disconnect?.();
+    };
+  }, [applySnapshot, enableRealtime, initialSnapshot.currentParticipantId, initialSnapshot.roomId]);
 
   async function persistLine(
     item: MenuItem,
@@ -106,14 +215,15 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
   ) {
     setPending(true);
     setError(null);
-    try {
-      const line = await saveLine({
+    const input: OrderLineInput = {
         mutationId: mutationId(),
         itemId: item.id,
         selectedOptions: selection.selectedOptions,
         quantity: selection.quantity,
         expectedVersion: existing?.version ?? null,
-      });
+    };
+    try {
+      const line = await saveLine(input);
       setSnapshot((current) => ({
         ...current,
         orderLines: [
@@ -124,7 +234,19 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
         ],
       }));
       markChanged(line.id);
-    } catch {
+    } catch (cause) {
+      if (
+        enableRealtime &&
+        outboxRef.current &&
+        (cause instanceof TypeError ||
+          syncStatus === "offline" ||
+          navigator.onLine === false)
+      ) {
+        outboxRef.current.enqueue(input);
+        setSyncStatus("offline");
+        setCustomizer(null);
+        return;
+      }
       setError("點餐儲存失敗，請再試一次");
       throw new Error("save_failed");
     } finally {
@@ -237,6 +359,12 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
           );
         })}
       </ul>
+
+      {syncStatus === "syncing" ? <p role="status" className="sync-status">同步中</p> : null}
+      {syncStatus === "offline" ? <p role="status" className="sync-status">離線</p> : null}
+      {syncStatus === "locked" ? (
+        <p role="status" className="sync-status sync-status-error">無法同步：點餐已結束</p>
+      ) : null}
 
       <div className="order-tab-list" role="tablist" aria-label="點餐檢視">
         {tabs.map((tab) => (

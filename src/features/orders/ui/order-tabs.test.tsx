@@ -1,7 +1,31 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
+
+const realtimeMocks = vi.hoisted(() => ({
+  connect: vi.fn(),
+  disconnect: vi.fn(async () => undefined),
+  enqueue: vi.fn(),
+  replay: vi.fn(async () => ({ replayed: [], discarded: 0 })),
+  options: undefined as
+    | undefined
+    | {
+        onStatus: (status: "syncing" | "online" | "offline" | "locked") => void;
+        onSnapshot: (snapshot: RoomSnapshot) => void;
+      },
+}));
+
+vi.mock("@/features/realtime/browser/room-channel", () => ({
+  connectRoomChannel: realtimeMocks.connect,
+}));
+vi.mock("@/features/realtime/browser/order-outbox", () => ({
+  OrderOutbox: class OrderOutbox {
+    enqueue = realtimeMocks.enqueue;
+    replay = realtimeMocks.replay;
+  },
+}));
+
 import { OrderTabs } from "./order-tabs";
 
 const GUEST_ID = "20000000-0000-4000-8000-000000000002";
@@ -56,7 +80,11 @@ function snapshot(currentParticipantId = GUEST_ID): RoomSnapshot {
   };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  realtimeMocks.options = undefined;
+});
 
 describe("OrderTabs", () => {
   it("renders category navigation, item totals, member context, and all tabs", async () => {
@@ -162,5 +190,84 @@ describe("OrderTabs", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("點餐移除失敗，請再試一次");
     expect(screen.getByTestId("order-line-90000000-0000-4000-8000-000000000009")).toBeVisible();
+  });
+
+  it("shows realtime status and applies a trusted snapshot with row highlighting", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("syncing");
+      return realtimeMocks.disconnect;
+    });
+    const user = userEvent.setup();
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    expect(await screen.findByText("同步中")).toBeVisible();
+    await act(async () => {
+      realtimeMocks.options?.onStatus("offline");
+    });
+    expect(screen.getByText("離線")).toBeVisible();
+
+    const refreshed = snapshot();
+    refreshed.version = 6;
+    refreshed.orderLines = refreshed.orderLines.map((line) =>
+      line.participantId === GUEST_ID
+        ? { ...line, quantity: 3, version: 2, unitPriceTwd: 75 }
+        : line,
+    );
+    await act(async () => {
+      realtimeMocks.options?.onSnapshot(refreshed);
+    });
+    expect(screen.getByText("我的點餐 3 份")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    expect(screen.getByTestId("order-line-90000000-0000-4000-8000-000000000009"))
+      .toHaveAttribute("data-highlighted", "true");
+
+    await act(async () => {
+      realtimeMocks.options?.onStatus("locked");
+    });
+    expect(screen.getByText("無法同步：點餐已結束")).toBeVisible();
+  });
+
+  it("queues a complete order input when saving while offline", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    const user = userEvent.setup();
+    const empty = snapshot();
+    empty.orderLines = empty.orderLines.filter((line) => line.participantId !== GUEST_ID);
+    render(
+      <OrderTabs
+        initialSnapshot={empty}
+        saveLine={vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "自訂 珍珠奶茶" }));
+    await user.click(screen.getByLabelText("大杯"));
+    await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
+
+    await waitFor(() => expect(realtimeMocks.enqueue).toHaveBeenCalledOnce());
+    expect(realtimeMocks.enqueue).toHaveBeenCalledWith({
+      mutationId: expect.any(String),
+      itemId: ITEM_ID,
+      selectedOptions: [{ groupId: GROUP_ID, optionId: OPTION_ID }],
+      quantity: 1,
+      expectedVersion: null,
+    });
+    expect(screen.getByText("離線")).toBeVisible();
+    expect(screen.queryByText("點餐儲存失敗，請再試一次")).not.toBeInTheDocument();
   });
 });

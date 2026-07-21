@@ -44,6 +44,7 @@ export default async function RoomPage({ params }: RoomPageProps) {
         initialSnapshot={snapshot}
         saveLine={saveLine}
         removeLine={removeLine}
+        enableRealtime
       />
     </main>
   );
