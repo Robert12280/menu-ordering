@@ -37,13 +37,14 @@ interface BroadcastEnvelope {
 export interface ConnectRoomChannelOptions {
   roomId: string;
   participantId: string;
-  loadSnapshot: () => Promise<RoomSnapshot>;
-  replay: (snapshot: RoomSnapshot) => Promise<unknown>;
+  loadSnapshot: (signal?: AbortSignal) => Promise<RoomSnapshot>;
+  replay: (snapshot: RoomSnapshot, signal?: AbortSignal) => Promise<unknown>;
   onSnapshot: (snapshot: RoomSnapshot) => void;
   onPresence?: (participantIds: string[]) => void;
   onStatus?: (status: RoomSyncStatus) => void;
   client?: RoomRealtimeClient;
   debounceMs?: number;
+  signal?: AbortSignal;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -75,55 +76,171 @@ export async function connectRoomChannel({
   onStatus,
   client = getBrowserSupabaseClient() as unknown as RoomRealtimeClient,
   debounceMs = 100,
+  signal,
 }: ConnectRoomChannelOptions): Promise<() => Promise<void>> {
   let active = true;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let currentVersion = -1;
+  const connection: { channel?: RoomChannelLike } = {};
+  let operationTail = Promise.resolve();
+  let recoveryInFlight: Promise<boolean> | undefined;
+  let refreshInFlight: Promise<void> | undefined;
+  let refreshQueued = false;
+  let reconnectInFlight: Promise<void> | undefined;
+  let firstSubscription = true;
 
-  onStatus?.("syncing");
-  const initialSnapshot = await loadSnapshot();
-  if (!active) return async () => undefined;
-  currentVersion = initialSnapshot.version;
-  onSnapshot(initialSnapshot);
-  const replayResult = await replay(initialSnapshot);
+  const isActive = () => active && signal?.aborted !== true;
 
-  if (
-    initialSnapshot.status !== "open" ||
-    (isRecord(replayResult) && replayResult.reason === "無法同步：點餐已結束")
-  ) {
-    onStatus?.("locked");
-    return async () => {
-      active = false;
+  const disconnect = async () => {
+    if (!active) return;
+    active = false;
+    signal?.removeEventListener("abort", abort);
+    if (refreshTimer) clearTimeout(refreshTimer);
+    const connectedChannel = connection.channel;
+    if (!connectedChannel) return;
+    await connectedChannel.untrack().catch(() => undefined);
+    await client.removeChannel(connectedChannel).catch(() => undefined);
+  };
+
+  const abort = () => {
+    void disconnect();
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+
+  const serialize = <T,>(operation: () => Promise<T>) => {
+    const result = operationTail.then(operation, operation);
+    operationTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
+  const loadAndApplySnapshot = async () => {
+    if (!isActive()) return null;
+    const nextSnapshot = await loadSnapshot(signal);
+    if (!isActive()) return null;
+    if (nextSnapshot.version >= currentVersion) {
+      currentVersion = nextSnapshot.version;
+      onSnapshot(nextSnapshot);
+    }
+    return nextSnapshot;
+  };
+
+  const recover = async () => {
+    if (!isActive()) return false;
+    onStatus?.("syncing");
+    const beforeReplay = await loadAndApplySnapshot();
+    if (!beforeReplay || !isActive()) return false;
+
+    const replayResult = await replay(beforeReplay, signal);
+    if (!isActive()) return false;
+    if (
+      beforeReplay.status !== "open" ||
+      (isRecord(replayResult) && replayResult.reason === "無法同步：點餐已結束")
+    ) {
+      onStatus?.("locked");
+      return false;
+    }
+
+    const afterReplay = await loadAndApplySnapshot();
+    if (!afterReplay || !isActive()) return false;
+    if (afterReplay.status !== "open") {
+      onStatus?.("locked");
+      return false;
+    }
+    return true;
+  };
+
+  const runRecovery = () => {
+    if (recoveryInFlight) return recoveryInFlight;
+    const pending = serialize(recover);
+    recoveryInFlight = pending;
+    const clear = () => {
+      if (recoveryInFlight === pending) recoveryInFlight = undefined;
     };
-  }
+    void pending.then(clear, clear);
+    return pending;
+  };
 
-  const channel = client.channel(`room:${roomId}`, {
+  const runRefresh = () => {
+    if (refreshInFlight) {
+      refreshQueued = true;
+      return refreshInFlight;
+    }
+    const pending = serialize(async () => {
+      if (!isActive()) return;
+      try {
+        await loadAndApplySnapshot();
+      } catch {
+        if (isActive()) onStatus?.("offline");
+      }
+    });
+    refreshInFlight = pending;
+    const settle = () => {
+      if (refreshInFlight !== pending) return;
+      refreshInFlight = undefined;
+      if (refreshQueued && isActive()) {
+        refreshQueued = false;
+        void runRefresh();
+      }
+    };
+    void pending.then(settle, settle);
+    return pending;
+  };
+
+  let recovered: boolean;
+  try {
+    recovered = await runRecovery();
+  } catch (error) {
+    if (!isActive()) return disconnect;
+    throw error;
+  }
+  if (!recovered || !isActive()) return disconnect;
+
+  const connectedChannel = client.channel(`room:${roomId}`, {
     config: { private: true, presence: { key: participantId } },
   });
+  connection.channel = connectedChannel;
 
   const publishPresence = () => {
-    const participantIds = Object.entries(channel.presenceState())
+    if (!isActive()) return;
+    const participantIds = Object.entries(connectedChannel.presenceState())
       .filter(([, presences]) => presences.length > 0)
       .map(([key]) => key);
     onPresence?.(participantIds);
   };
 
-  const refreshSnapshot = async () => {
-    if (!active) return;
+  const settleSubscription = async () => {
+    if (!isActive()) return;
     try {
-      const nextSnapshot = await loadSnapshot();
-      if (!active) return;
-      currentVersion = Math.max(currentVersion, nextSnapshot.version);
-      onSnapshot(nextSnapshot);
+      await connectedChannel.track({ participantId });
+      if (isActive()) onStatus?.("online");
     } catch {
-      if (active) onStatus?.("offline");
+      if (isActive()) onStatus?.("offline");
     }
   };
 
-  channel
+  const recoverAndSettle = () => {
+    if (reconnectInFlight) return reconnectInFlight;
+    const pending = (async () => {
+      const ready = await runRecovery();
+      if (ready) await settleSubscription();
+    })().catch(() => {
+      if (isActive()) onStatus?.("offline");
+    });
+    reconnectInFlight = pending;
+    void pending.then(() => {
+      if (reconnectInFlight === pending) reconnectInFlight = undefined;
+    });
+    return pending;
+  };
+
+  connectedChannel
     .on("broadcast", { event: "room_changed" }, (value) => {
       const envelope = readBroadcastEnvelope(value);
       if (
+        !isActive() ||
         !envelope ||
         envelope.payload.roomId !== roomId ||
         envelope.payload.version <= currentVersion
@@ -133,19 +250,21 @@ export async function connectRoomChannel({
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
         refreshTimer = undefined;
-        void refreshSnapshot();
+        void runRefresh();
       }, debounceMs);
     })
     .on("presence", { event: "sync" }, publishPresence)
     .on("presence", { event: "join" }, publishPresence)
     .on("presence", { event: "leave" }, publishPresence)
     .subscribe((status) => {
-      if (!active) return;
+      if (!isActive()) return;
       if (status === "SUBSCRIBED") {
-        void channel
-          .track({ participantId })
-          .then(() => onStatus?.("online"))
-          .catch(() => onStatus?.("offline"));
+        if (firstSubscription) {
+          firstSubscription = false;
+          void settleSubscription();
+        } else {
+          void recoverAndSettle();
+        }
         return;
       }
       if (
@@ -157,11 +276,5 @@ export async function connectRoomChannel({
       }
     });
 
-  return async () => {
-    if (!active) return;
-    active = false;
-    if (refreshTimer) clearTimeout(refreshTimer);
-    await channel.untrack().catch(() => undefined);
-    await client.removeChannel(channel).catch(() => undefined);
-  };
+  return disconnect;
 }

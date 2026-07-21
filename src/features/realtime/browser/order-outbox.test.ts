@@ -127,6 +127,27 @@ describe("OrderOutbox", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("shares one in-flight replay so a mutation ID is never sent twice", async () => {
+    let resolveResponse: ((value: Response) => void) | undefined;
+    const pendingResponse = new Promise<Response>((resolve) => {
+      resolveResponse = resolve;
+    });
+    const fetcher = vi.fn(() => pendingResponse);
+    const outbox = new OrderOutbox({ roomId: ROOM_ID, participantId: PARTICIPANT_ID, fetcher });
+    outbox.enqueue(input("30000000-0000-4000-8000-000000000003"));
+
+    const first = outbox.replay(snapshot());
+    const second = outbox.replay(snapshot());
+    expect(fetcher).toHaveBeenCalledOnce();
+
+    resolveResponse?.(response(200, { line: { id: "line-1" } }));
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { replayed: [{ id: "line-1" }], discarded: 0 },
+      { replayed: [{ id: "line-1" }], discarded: 0 },
+    ]);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("discards pending entries with a visible reason when the room is locked", async () => {
     const fetcher = vi.fn();
     const outbox = new OrderOutbox({ roomId: ROOM_ID, participantId: PARTICIPANT_ID, fetcher });

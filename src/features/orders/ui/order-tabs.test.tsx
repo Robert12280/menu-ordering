@@ -13,6 +13,7 @@ const realtimeMocks = vi.hoisted(() => ({
     | {
         onStatus: (status: "syncing" | "online" | "offline" | "locked") => void;
         onSnapshot: (snapshot: RoomSnapshot) => void;
+        signal?: AbortSignal;
       },
 }));
 
@@ -235,6 +236,59 @@ describe("OrderTabs", () => {
       realtimeMocks.options?.onStatus("locked");
     });
     expect(screen.getByText("無法同步：點餐已結束")).toBeVisible();
+  });
+
+  it("treats locked sync status as read-only at every mutation entry", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    const user = userEvent.setup();
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot(HOST_ID)}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+    await waitFor(() => expect(realtimeMocks.options).toBeDefined());
+    await act(async () => realtimeMocks.options?.onStatus("locked"));
+
+    expect(screen.getByRole("button", { name: "自訂 珍珠奶茶" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "結束點餐" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    expect(screen.queryByRole("button", { name: "編輯 珍珠奶茶" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "移除 珍珠奶茶" })).not.toBeInTheDocument();
+  });
+
+  it("single-flights repeated online starts and aborts an unmounted initial connect", async () => {
+    let resolveConnect: ((disconnect: () => Promise<void>) => void) | undefined;
+    realtimeMocks.connect.mockImplementation((options) => {
+      realtimeMocks.options = options;
+      return new Promise((resolve) => {
+        resolveConnect = resolve;
+      });
+    });
+    const { unmount } = render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+    await waitFor(() => expect(realtimeMocks.connect).toHaveBeenCalledOnce());
+
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("online"));
+    expect(realtimeMocks.connect).toHaveBeenCalledOnce();
+    unmount();
+    expect(realtimeMocks.options?.signal?.aborted).toBe(true);
+
+    resolveConnect?.(realtimeMocks.disconnect);
+    await waitFor(() => expect(realtimeMocks.disconnect).toHaveBeenCalledOnce());
   });
 
   it("queues a complete order input when saving while offline", async () => {

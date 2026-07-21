@@ -105,7 +105,7 @@ export function OrderTabs({
   );
   const myQuantity = myLines.reduce((total, line) => total + line.quantity, 0);
   const myAmount = myLines.reduce((total, line) => total + lineTotal(line), 0);
-  const roomLocked = snapshot.status !== "open";
+  const readOnly = snapshot.status !== "open" || syncStatus === "locked";
 
   const markChanged = useCallback((lineId: string) => {
     setHighlighted((current) => new Set(current).add(lineId));
@@ -140,31 +140,38 @@ export function OrderTabs({
 
     let disposed = false;
     let disconnect: (() => Promise<void>) | undefined;
-    let connectionGeneration = 0;
+    let startInFlight: Promise<void> | undefined;
+    let connectionAbort: AbortController | undefined;
     const outbox = new OrderOutbox({
       roomId: initialSnapshot.roomId,
       participantId: initialSnapshot.currentParticipantId,
     });
     outboxRef.current = outbox;
 
-    const loadSnapshot = async () => {
+    const loadSnapshot = async (signal?: AbortSignal) => {
       const response = await fetch(
         `/api/rooms/${initialSnapshot.roomId}/snapshot`,
-        { headers: { Accept: "application/json" } },
+        { headers: { Accept: "application/json" }, signal },
       );
       if (!response.ok) throw new Error(`snapshot_failed:${response.status}`);
       return (await response.json()) as RoomSnapshot;
     };
 
-    const start = async () => {
-      const generation = ++connectionGeneration;
-      if (disconnect) await disconnect();
+    const connect = async () => {
+      if (disconnect) {
+        await disconnect();
+        disconnect = undefined;
+      }
+      connectionAbort?.abort();
+      if (disposed) return;
+      const abort = new AbortController();
+      connectionAbort = abort;
       try {
         const nextDisconnect = await connectRoomChannel({
           roomId: initialSnapshot.roomId,
           participantId: initialSnapshot.currentParticipantId,
           loadSnapshot,
-          replay: (latestSnapshot) => outbox.replay(latestSnapshot),
+          replay: (latestSnapshot, signal) => outbox.replay(latestSnapshot, signal),
           onSnapshot: applySnapshot,
           onPresence: (onlineParticipantIds) => {
             const online = new Set(onlineParticipantIds);
@@ -181,15 +188,28 @@ export function OrderTabs({
             });
           },
           onStatus: setSyncStatus,
+          signal: abort.signal,
         });
-        if (disposed || generation !== connectionGeneration) {
+        if (disposed || abort.signal.aborted) {
           await nextDisconnect();
           return;
         }
         disconnect = nextDisconnect;
       } catch {
         if (!disposed) setSyncStatus("offline");
+        if (connectionAbort === abort) connectionAbort = undefined;
       }
+    };
+
+    const start = () => {
+      if (startInFlight) return startInFlight;
+      const pending = connect();
+      startInFlight = pending;
+      const clear = () => {
+        if (startInFlight === pending) startInFlight = undefined;
+      };
+      void pending.then(clear, clear);
+      return pending;
     };
 
     const handleOffline = () => setSyncStatus("offline");
@@ -200,7 +220,7 @@ export function OrderTabs({
 
     return () => {
       disposed = true;
-      connectionGeneration += 1;
+      connectionAbort?.abort();
       outboxRef.current = null;
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
@@ -325,7 +345,7 @@ export function OrderTabs({
         </div>
         <span>{line.quantity} 份</span>
         <span>小計 NT${lineTotal(line).toLocaleString("zh-TW")}</span>
-        {editable && !roomLocked ? (
+        {editable && !readOnly ? (
           <div className="order-line-actions">
             <button type="button" disabled={pending} onClick={(event) => setCustomizer({ item, line, origin: event.currentTarget })}>編輯 {item.name}</button>
             <button type="button" disabled={pending} onClick={() => void removeDirectly(line)}>移除 {item.name}</button>
@@ -343,7 +363,7 @@ export function OrderTabs({
           <h1>點餐房</h1>
           <p>{snapshot.members.length} 位成員</p>
         </div>
-        {currentMember?.role === "host" && !roomLocked ? (
+        {currentMember?.role === "host" && !readOnly ? (
           <button type="button" className="secondary-action">結束點餐</button>
         ) : null}
       </header>
@@ -388,14 +408,14 @@ export function OrderTabs({
       </div>
 
       {error ? <p role="alert" className="mutation-error">{error}</p> : null}
-      {roomLocked ? <p role="status" className="locked-message">點餐已結束，目前為唯讀</p> : null}
+      {readOnly ? <p role="status" className="locked-message">點餐已結束，目前為唯讀</p> : null}
 
       <section id={`panel-${selectedTab}`} role="tabpanel" aria-labelledby={`tab-${selectedTab}`} className="order-tab-panel">
         {selectedTab === "menu" ? (
           <MenuBrowser
             categories={snapshot.categories}
             orderLines={snapshot.orderLines}
-            disabled={pending || roomLocked}
+            disabled={pending || readOnly}
             onSelectItem={(item, origin) => setCustomizer({ item, origin })}
           />
         ) : null}
@@ -430,7 +450,7 @@ export function OrderTabs({
           initialLine={customizer.line}
           originElement={customizer.origin}
           fallbackFocusElementId={`tab-${selectedTab}`}
-          disabled={pending || roomLocked}
+          disabled={pending || readOnly}
           onClose={() => setCustomizer(null)}
           onSubmit={(selection) => persistLine(customizer.item, customizer.line, selection)}
           onRemove={customizer.line ? () => removeExisting(customizer.line!) : undefined}

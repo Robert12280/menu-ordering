@@ -21,6 +21,7 @@ function snapshot(version = 5, status: RoomSnapshot["status"] = "open"): RoomSna
 
 function channelHarness(order: string[] = []) {
   const handlers = new Map<string, (payload: unknown) => void>();
+  let statusHandler: ((status: string) => void) | undefined;
   let presence: Record<string, unknown[]> = {};
   const channel = {
     on: vi.fn((type: string, filter: { event: string }, callback: (payload: unknown) => void) => {
@@ -29,6 +30,7 @@ function channelHarness(order: string[] = []) {
     }),
     subscribe: vi.fn((callback: (status: string) => void) => {
       order.push("subscribe");
+      statusHandler = callback;
       callback("SUBSCRIBED");
       return channel;
     }),
@@ -49,6 +51,9 @@ function channelHarness(order: string[] = []) {
     client,
     emit(type: string, event: string, payload: unknown = {}) {
       handlers.get(`${type}:${event}`)?.(payload);
+    },
+    emitStatus(status: string) {
+      statusHandler?.(status);
     },
     setPresence(next: Record<string, unknown[]>) {
       presence = next;
@@ -81,11 +86,116 @@ describe("connectRoomChannel", () => {
       onSnapshot: vi.fn(),
     });
 
-    expect(order).toEqual(["snapshot", "replay", "channel", "subscribe"]);
+    expect(order).toEqual(["snapshot", "replay", "snapshot", "channel", "subscribe"]);
     expect(harness.client.channel).toHaveBeenCalledWith(`room:${ROOM_ID}`, {
       config: { private: true, presence: { key: PARTICIPANT_ID } },
     });
     expect(harness.channel.track).toHaveBeenCalledWith({ participantId: PARTICIPANT_ID });
+  });
+
+  it("applies a fresh trusted snapshot after replay and before subscription settles", async () => {
+    const order: string[] = [];
+    const harness = channelHarness(order);
+    const onSnapshot = vi.fn((value: RoomSnapshot) => order.push(`apply:${value.version}`));
+    const loadSnapshot = vi.fn()
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:5");
+        return snapshot(5);
+      })
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:6");
+        return snapshot(6);
+      });
+
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay: async () => {
+        order.push("replay");
+      },
+      onSnapshot,
+    });
+
+    expect(order).toEqual([
+      "snapshot:5",
+      "apply:5",
+      "replay",
+      "snapshot:6",
+      "apply:6",
+      "channel",
+      "subscribe",
+    ]);
+  });
+
+  it("runs one full recovery before settling a same-channel re-subscription", async () => {
+    const order: string[] = [];
+    const harness = channelHarness(order);
+    const loadSnapshot = vi.fn(async () => {
+      order.push("snapshot");
+      return snapshot();
+    });
+    const replay = vi.fn(async () => {
+      order.push("replay");
+    });
+    const onStatus = vi.fn((status: string) => order.push(`status:${status}`));
+
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay,
+      onSnapshot: vi.fn(),
+      onStatus,
+    });
+    order.length = 0;
+    harness.channel.track.mockClear();
+
+    harness.emitStatus("CHANNEL_ERROR");
+    harness.emitStatus("SUBSCRIBED");
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
+
+    expect(order).toEqual([
+      "status:offline",
+      "status:syncing",
+      "snapshot",
+      "replay",
+      "snapshot",
+      "status:online",
+    ]);
+  });
+
+  it("coalesces repeated re-subscriptions while recovery is in flight", async () => {
+    const harness = channelHarness();
+    let releaseReplay: (() => void) | undefined;
+    const replayGate = new Promise<void>((resolve) => {
+      releaseReplay = resolve;
+    });
+    const replay = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => replayGate);
+    const loadSnapshot = vi.fn().mockResolvedValue(snapshot());
+
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay,
+      onSnapshot: vi.fn(),
+    });
+    harness.channel.track.mockClear();
+
+    harness.emitStatus("SUBSCRIBED");
+    harness.emitStatus("SUBSCRIBED");
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
+    expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    releaseReplay?.();
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
+    expect(loadSnapshot).toHaveBeenCalledTimes(4);
+    expect(replay).toHaveBeenCalledTimes(2);
   });
 
   it("reports joined and left participants from authoritative Presence state", async () => {
@@ -115,6 +225,7 @@ describe("connectRoomChannel", () => {
     const harness = channelHarness();
     const loadSnapshot = vi.fn()
       .mockResolvedValueOnce(snapshot(5))
+      .mockResolvedValueOnce(snapshot(5))
       .mockResolvedValueOnce(snapshot(8));
     const onSnapshot = vi.fn();
     await connectRoomChannel({
@@ -137,10 +248,47 @@ describe("connectRoomChannel", () => {
     });
 
     await vi.advanceTimersByTimeAsync(99);
-    expect(loadSnapshot).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1);
     expect(loadSnapshot).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loadSnapshot).toHaveBeenCalledTimes(3);
     expect(onSnapshot).toHaveBeenLastCalledWith(snapshot(8));
+  });
+
+  it("serializes invalidation refreshes so stale completion cannot overwrite newer data", async () => {
+    vi.useFakeTimers();
+    const harness = channelHarness();
+    let resolveFirstRefresh: ((value: RoomSnapshot) => void) | undefined;
+    const firstRefresh = new Promise<RoomSnapshot>((resolve) => {
+      resolveFirstRefresh = resolve;
+    });
+    const loadSnapshot = vi.fn()
+      .mockResolvedValueOnce(snapshot(5))
+      .mockResolvedValueOnce(snapshot(5))
+      .mockImplementationOnce(() => firstRefresh)
+      .mockResolvedValueOnce(snapshot(8));
+    const onSnapshot = vi.fn();
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay: async () => undefined,
+      onSnapshot,
+    });
+
+    harness.emit("broadcast", "room_changed", {
+      payload: { roomId: ROOM_ID, version: 6, entity: "order", action: "upsert" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    harness.emit("broadcast", "room_changed", {
+      payload: { roomId: ROOM_ID, version: 8, entity: "order", action: "upsert" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    resolveFirstRefresh?.(snapshot(6));
+    await vi.waitFor(() => expect(loadSnapshot).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(onSnapshot).toHaveBeenLastCalledWith(snapshot(8)));
   });
 
   it("untracks presence, removes the channel, and cancels a pending refresh", async () => {
@@ -164,7 +312,35 @@ describe("connectRoomChannel", () => {
 
     expect(harness.channel.untrack).toHaveBeenCalledOnce();
     expect(harness.client.removeChannel).toHaveBeenCalledWith(harness.channel);
-    expect(loadSnapshot).toHaveBeenCalledOnce();
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts initial recovery before replay or subscription effects", async () => {
+    const harness = channelHarness();
+    const controller = new AbortController();
+    let resolveSnapshot: ((value: RoomSnapshot) => void) | undefined;
+    const pendingSnapshot = new Promise<RoomSnapshot>((resolve) => {
+      resolveSnapshot = resolve;
+    });
+    const onSnapshot = vi.fn();
+    const replay = vi.fn();
+
+    const connecting = connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      signal: controller.signal,
+      loadSnapshot: () => pendingSnapshot,
+      replay,
+      onSnapshot,
+    });
+    controller.abort();
+    resolveSnapshot?.(snapshot());
+    await connecting;
+
+    expect(onSnapshot).not.toHaveBeenCalled();
+    expect(replay).not.toHaveBeenCalled();
+    expect(harness.client.channel).not.toHaveBeenCalled();
   });
 
   it("discards through replay and stops before subscribing when reconnect finds a locked room", async () => {

@@ -99,6 +99,7 @@ export class OrderOutbox {
   private readonly fetcher: Fetcher;
   private readonly now: () => string;
   private pending: OrderOutboxEntry[];
+  private replayInFlight: Promise<OrderOutboxReplayResult> | undefined;
 
   constructor({
     roomId,
@@ -127,7 +128,22 @@ export class OrderOutbox {
     this.persist();
   }
 
-  async replay(snapshot: RoomSnapshot): Promise<OrderOutboxReplayResult> {
+  replay(snapshot: RoomSnapshot, signal?: AbortSignal): Promise<OrderOutboxReplayResult> {
+    if (this.replayInFlight) return this.replayInFlight;
+    const pending = this.runReplay(snapshot, signal);
+    this.replayInFlight = pending;
+    const clear = () => {
+      if (this.replayInFlight === pending) this.replayInFlight = undefined;
+    };
+    void pending.then(clear, clear);
+    return pending;
+  }
+
+  private async runReplay(
+    snapshot: RoomSnapshot,
+    signal?: AbortSignal,
+  ): Promise<OrderOutboxReplayResult> {
+    signal?.throwIfAborted();
     if (snapshot.status !== "open") {
       const discarded = this.pending.length;
       this.pending = [];
@@ -141,9 +157,12 @@ export class OrderOutbox {
 
     const replayed: unknown[] = [];
     for (const entry of [...this.pending]) {
-      let response = await this.send(snapshot.roomId, entry.input);
+      signal?.throwIfAborted();
+      let response = await this.send(snapshot.roomId, entry.input, signal);
+      signal?.throwIfAborted();
       if (response.status === 409) {
         const conflict: unknown = await response.json();
+        signal?.throwIfAborted();
         const latestVersion =
           isRecord(conflict) &&
           isRecord(conflict.line) &&
@@ -157,7 +176,8 @@ export class OrderOutbox {
         );
         if (stored) stored.input = cloneEntry(entry).input;
         this.persist();
-        response = await this.send(snapshot.roomId, entry.input);
+        response = await this.send(snapshot.roomId, entry.input, signal);
+        signal?.throwIfAborted();
       }
 
       if (response.status === 423) {
@@ -173,6 +193,7 @@ export class OrderOutbox {
       if (!response.ok) throw new Error(`order_replay_failed:${response.status}`);
 
       const body: unknown = await response.json();
+      signal?.throwIfAborted();
       replayed.push(isRecord(body) ? body.line : undefined);
       this.pending = this.pending.filter(
         (candidate) => candidate.input.mutationId !== entry.input.mutationId,
@@ -182,11 +203,12 @@ export class OrderOutbox {
     return { replayed, discarded: 0 };
   }
 
-  private send(roomId: string, input: OrderLineInput) {
+  private send(roomId: string, input: OrderLineInput, signal?: AbortSignal) {
     return this.fetcher(`/api/rooms/${roomId}/orders`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
+      signal,
     });
   }
 
