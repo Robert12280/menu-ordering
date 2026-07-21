@@ -7,6 +7,7 @@ import {
 } from "@/features/orders/server/orders";
 import {
   getRoomSnapshot,
+  markRoomNoticeRead,
   RoomSnapshotError,
 } from "@/features/rooms/server/snapshot";
 
@@ -38,12 +39,18 @@ export default async function RoomPage({ params }: RoomPageProps) {
     return removeOrderLine({ roomId, ...input });
   }
 
+  async function markNoticeRead(noticeId: string) {
+    "use server";
+    return markRoomNoticeRead({ roomId, noticeId });
+  }
+
   return (
     <main className="ordering-page-shell">
       <OrderTabs
         initialSnapshot={snapshot}
         saveLine={saveLine}
         removeLine={removeLine}
+        markNoticeRead={markNoticeRead}
         enableRealtime
       />
     </main>

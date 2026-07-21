@@ -8,7 +8,11 @@ vi.mock("@/lib/supabase/server", () => ({
   createUserScopedSupabaseClient,
 }));
 
-import { getRoomSnapshot, RoomSnapshotError } from "./snapshot";
+import {
+  getRoomSnapshot,
+  markRoomNoticeRead,
+  RoomSnapshotError,
+} from "./snapshot";
 
 const ROOM_ID = "10000000-0000-4000-8000-000000000001";
 const PARTICIPANT_ID = "20000000-0000-4000-8000-000000000002";
@@ -134,7 +138,14 @@ function rpcSnapshot(status: "open" | "expired" = "open") {
         id: "c0000000-0000-4000-8000-00000000000c",
         type: "price_changed",
         affectedParticipantId: PARTICIPANT_ID,
-        payload: { message: "奶茶已調價" },
+        payload: {
+          message: "奶茶已調價",
+          itemId: "40000000-0000-4000-8000-000000000004",
+          itemName: "奶茶",
+          orderLineId: "b0000000-0000-4000-8000-00000000000b",
+          previousUnitPriceTwd: 80,
+          unitPriceTwd: 90,
+        },
         createdAt: "2026-07-20T00:02:00.000Z",
         readAt: null,
         processingToken: "must-not-escape",
@@ -254,6 +265,11 @@ describe("getRoomSnapshot", () => {
           kind: "price_changed",
           message: "奶茶已調價",
           affectedParticipantId: PARTICIPANT_ID,
+          itemId: "40000000-0000-4000-8000-000000000004",
+          itemName: "奶茶",
+          orderLineId: "b0000000-0000-4000-8000-00000000000b",
+          previousUnitPriceTwd: 80,
+          unitPriceTwd: 90,
           createdAt: "2026-07-20T00:02:00.000Z",
           readAt: null,
         },
@@ -314,5 +330,27 @@ describe("getRoomSnapshot", () => {
     await expect(getRoomSnapshot(ROOM_ID)).rejects.toEqual(
       new RoomSnapshotError("invalid_snapshot"),
     );
+  });
+
+  it("marks one participant notice read through the scoped RPC without deleting it", async () => {
+    rpc.mockResolvedValue({
+      data: {
+        outcome: "read",
+        noticeId: "c0000000-0000-4000-8000-00000000000c",
+        readAt: "2026-07-20T00:03:00.000Z",
+      },
+      error: null,
+    });
+
+    await expect(
+      markRoomNoticeRead({
+        roomId: ROOM_ID,
+        noticeId: "c0000000-0000-4000-8000-00000000000c",
+      }),
+    ).resolves.toEqual({ readAt: "2026-07-20T00:03:00.000Z" });
+    expect(rpc).toHaveBeenCalledWith("mark_room_notice_read", {
+      p_room_id: ROOM_ID,
+      p_notice_id: "c0000000-0000-4000-8000-00000000000c",
+    });
   });
 });

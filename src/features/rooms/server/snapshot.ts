@@ -91,7 +91,14 @@ const roomSnapshotRpcSchema = z.object({
       id: z.string().uuid(),
       type: z.enum(["price_changed", "order_cancelled"]),
       affectedParticipantId: z.string().uuid().nullable(),
-      payload: z.object({ message: z.string().optional() }),
+      payload: z.object({
+        message: z.string().optional(),
+        itemId: z.string().uuid().optional(),
+        itemName: z.string().optional(),
+        orderLineId: z.string().uuid().optional(),
+        previousUnitPriceTwd: z.number().int().nonnegative().optional(),
+        unitPriceTwd: z.number().int().nonnegative().nullable().optional(),
+      }),
       createdAt: z.string(),
       readAt: z.string().nullable(),
     }),
@@ -112,6 +119,17 @@ export class RoomSnapshotError extends Error {
     this.name = "RoomSnapshotError";
   }
 }
+
+export interface MarkRoomNoticeReadInput {
+  roomId: string;
+  noticeId: string;
+}
+
+const markNoticeReadResultSchema = z.object({
+  outcome: z.literal("read"),
+  noticeId: z.string().uuid(),
+  readAt: z.string(),
+});
 
 function byPosition<T extends { position: number }>(left: T, right: T) {
   return left.position - right.position;
@@ -194,8 +212,46 @@ export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
       kind: notice.type,
       message: noticeMessage(notice.type, notice.payload),
       affectedParticipantId: notice.affectedParticipantId,
+      ...(notice.payload.itemId ? { itemId: notice.payload.itemId } : {}),
+      ...(notice.payload.itemName ? { itemName: notice.payload.itemName } : {}),
+      ...(notice.payload.orderLineId
+        ? { orderLineId: notice.payload.orderLineId }
+        : {}),
+      ...(notice.payload.previousUnitPriceTwd !== undefined
+        ? { previousUnitPriceTwd: notice.payload.previousUnitPriceTwd }
+        : {}),
+      ...(notice.payload.unitPriceTwd !== undefined
+        ? { unitPriceTwd: notice.payload.unitPriceTwd }
+        : {}),
       createdAt: notice.createdAt,
       readAt: notice.readAt,
     })),
   };
+}
+
+export async function markRoomNoticeRead(
+  input: MarkRoomNoticeReadInput,
+): Promise<{ readAt: string }> {
+  const supabase = await createUserScopedSupabaseClient();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData.user) {
+    throw new RoomSnapshotError("unauthorized");
+  }
+
+  let result: { data: unknown; error: { code?: string } | null };
+  try {
+    result = await supabase.rpc("mark_room_notice_read", {
+      p_room_id: input.roomId,
+      p_notice_id: input.noticeId,
+    });
+  } catch {
+    throw new RoomSnapshotError("snapshot_failed");
+  }
+  if (result.error) throw mapRpcError(result.error);
+
+  const parsed = markNoticeReadResultSchema.safeParse(result.data);
+  if (!parsed.success || parsed.data.noticeId !== input.noticeId) {
+    throw new RoomSnapshotError("snapshot_failed");
+  }
+  return { readAt: parsed.data.readAt };
 }

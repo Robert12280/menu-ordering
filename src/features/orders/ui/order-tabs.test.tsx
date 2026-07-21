@@ -88,6 +88,43 @@ afterEach(() => {
 });
 
 describe("OrderTabs", () => {
+  it("shows snapshot notices and marks one read through the participant action", async () => {
+    const user = userEvent.setup();
+    const initialSnapshot = snapshot();
+    initialSnapshot.notices = [
+      {
+        id: "b0000000-0000-4000-8000-00000000000b",
+        kind: "price_changed",
+        message: "價格已變更",
+        affectedParticipantId: GUEST_ID,
+        itemId: ITEM_ID,
+        itemName: "珍珠奶茶",
+        previousUnitPriceTwd: 70,
+        unitPriceTwd: 72,
+        createdAt: "2026-07-21T00:00:00.000Z",
+        readAt: null,
+      },
+    ];
+    const markNoticeRead = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <OrderTabs
+        initialSnapshot={initialSnapshot}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        markNoticeRead={markNoticeRead}
+      />,
+    );
+
+    expect(screen.getByText(/價格由 NT\$70 調整為 NT\$72/)).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "將珍珠奶茶通知標為已讀" }),
+    );
+    expect(markNoticeRead).toHaveBeenCalledWith(
+      "b0000000-0000-4000-8000-00000000000b",
+    );
+  });
+
   it("renders category navigation, item totals, member context, and all tabs", async () => {
     const user = userEvent.setup();
     render(<OrderTabs initialSnapshot={snapshot()} saveLine={vi.fn()} removeLine={vi.fn()} />);

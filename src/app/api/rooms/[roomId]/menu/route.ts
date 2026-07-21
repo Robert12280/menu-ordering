@@ -7,6 +7,10 @@ import {
   saveMenuDraft,
 } from "@/features/menu/server/review";
 import {
+  correctOpenMenu,
+  CorrectOpenMenuError,
+} from "@/features/menu/server/correct-open-menu";
+import {
   assertMutationMetadata,
   MENU_MUTATION_MAX_BYTES,
   MutationGuardError,
@@ -67,6 +71,14 @@ const saveSchema = z
   })
   .strict();
 
+const correctionSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    categories: z.array(categorySchema).max(100),
+    confirmAffectedLineIds: z.array(z.string().uuid()).max(10_000),
+  })
+  .strict();
+
 interface RouteContext {
   params: Promise<{ roomId: string }>;
 }
@@ -99,6 +111,15 @@ function menuNodeCount(value: unknown): number {
 }
 
 function errorResponse(error: unknown) {
+  if (error instanceof CorrectOpenMenuError) {
+    return NextResponse.json(
+      {
+        error: { code: error.code },
+        ...(error.impact ? { impact: error.impact } : {}),
+      },
+      { status: error.status },
+    );
+  }
   if (error instanceof MenuReviewError) {
     if (error.code === "unauthorized") {
       return NextResponse.json(
@@ -202,6 +223,63 @@ export async function PUT(request: Request, context: RouteContext) {
       authorization,
     );
     return NextResponse.json({ draft });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const { roomId } = await context.params;
+  if (!z.string().uuid().safeParse(roomId).success) {
+    return NextResponse.json(
+      { error: { code: "room_not_found" } },
+      { status: 404 },
+    );
+  }
+
+  try {
+    assertMutationMetadata(request, MENU_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+
+  let authorization;
+  try {
+    authorization = await authorizeMenuHost(roomId);
+  } catch (error) {
+    return errorResponse(error);
+  }
+
+  let body: unknown;
+  try {
+    body = await readLimitedJson(request, MENU_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+  if (menuNodeCount(body) > 5_000) {
+    return NextResponse.json(
+      { error: { code: "menu_too_large" } },
+      { status: 413 },
+    );
+  }
+  const parsed = correctionSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: { code: "invalid_menu_correction" } },
+      { status: 400 },
+    );
+  }
+
+  try {
+    return NextResponse.json(
+      await correctOpenMenu({
+        roomId,
+        hostId: authorization.hostId,
+        ...parsed.data,
+      }),
+    );
   } catch (error) {
     return errorResponse(error);
   }

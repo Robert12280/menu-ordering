@@ -1,6 +1,6 @@
 begin;
 
-select plan(147);
+select plan(166);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -39,6 +39,15 @@ select has_function(
 select has_function(
   'public', 'lock_room', array['uuid', 'bigint'],
   'host room-lock RPC exists'
+);
+select has_function(
+  'public', 'correct_open_menu',
+  array['uuid', 'uuid', 'bigint', 'jsonb', 'uuid[]'],
+  'published menu correction RPC exists'
+);
+select has_function(
+  'public', 'mark_room_notice_read', array['uuid', 'uuid'],
+  'participant notice read RPC exists'
 );
 select has_function(
   'public', 'is_room_member', array['uuid'],
@@ -3019,6 +3028,334 @@ select ok(
   pg_temp.c2_referenced_menu_deletes_are_rejected(),
   'referenced menu options, groups, and items cannot be deleted independently'
 );
+
+insert into auth.users (id)
+values
+  ('71000000-0000-4000-8000-000000000071'),
+  ('72000000-0000-4000-8000-000000000072'),
+  ('73000000-0000-4000-8000-000000000073');
+
+insert into public.rooms (
+  id, host_user_id, code, status
+) values (
+  '74000000-0000-4000-8000-000000000074',
+  '71000000-0000-4000-8000-000000000071',
+  'C7MENU',
+  'open'
+);
+insert into public.participants (
+  id, room_id, user_id, nickname, nickname_key, role
+) values
+  (
+    '75000000-0000-4000-8000-000000000075',
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    'Host', 'host', 'host'
+  ),
+  (
+    '76000000-0000-4000-8000-000000000076',
+    '74000000-0000-4000-8000-000000000074',
+    '72000000-0000-4000-8000-000000000072',
+    'Guest A', 'guest a', 'guest'
+  ),
+  (
+    '77000000-0000-4000-8000-000000000077',
+    '74000000-0000-4000-8000-000000000074',
+    '73000000-0000-4000-8000-000000000073',
+    'Guest B', 'guest b', 'guest'
+  );
+insert into public.categories (id, room_id, name, position)
+values (
+  '78000000-0000-4000-8000-000000000078',
+  '74000000-0000-4000-8000-000000000074',
+  '主餐', 0
+);
+insert into public.menu_items (
+  id, room_id, category_id, name, description, base_price_twd, position
+) values
+  (
+    '79000000-0000-4000-8000-000000000079',
+    '74000000-0000-4000-8000-000000000074',
+    '78000000-0000-4000-8000-000000000078',
+    '牛肉麵', null, 100, 0
+  ),
+  (
+    '7a000000-0000-4000-8000-00000000007a',
+    '74000000-0000-4000-8000-000000000074',
+    '78000000-0000-4000-8000-000000000078',
+    '紅茶', null, 40, 1
+  );
+insert into public.order_lines (
+  id, room_id, participant_id, item_id, option_signature,
+  quantity, unit_price_twd
+) values
+  (
+    '7b000000-0000-4000-8000-00000000007b',
+    '74000000-0000-4000-8000-000000000074',
+    '76000000-0000-4000-8000-000000000076',
+    '79000000-0000-4000-8000-000000000079',
+    repeat('0', 64), 1, 100
+  ),
+  (
+    '7c000000-0000-4000-8000-00000000007c',
+    '74000000-0000-4000-8000-000000000074',
+    '77000000-0000-4000-8000-000000000077',
+    '79000000-0000-4000-8000-000000000079',
+    repeat('1', 64), 2, 100
+  );
+
+select set_config(
+  'test.c7_label_menu',
+  '[{"id":"78000000-0000-4000-8000-000000000078","name":"餐點","items":[{"id":"79000000-0000-4000-8000-000000000079","name":"紅燒牛肉麵","description":null,"basePriceTwd":100,"optionGroups":[]},{"id":"7a000000-0000-4000-8000-00000000007a","name":"紅茶","description":null,"basePriceTwd":40,"optionGroups":[]}]}]',
+  true
+);
+select throws_ok(
+  $$select public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '72000000-0000-4000-8000-000000000072',
+    1,
+    current_setting('test.c7_label_menu')::jsonb,
+    '{}'::uuid[]
+  )$$,
+  '42501',
+  'room not found or not owned by host',
+  'a non-host cannot correct an open menu'
+);
+select set_config(
+  'test.c7_label_result',
+  public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    1,
+    current_setting('test.c7_label_menu')::jsonb,
+    '{}'::uuid[]
+  )::text,
+  true
+);
+select is(
+  current_setting('test.c7_label_result')::jsonb->>'outcome',
+  'corrected',
+  'label and category corrections commit without confirmation'
+);
+select ok(
+  (select count(*) = 2 from public.order_lines
+    where room_id = '74000000-0000-4000-8000-000000000074')
+  and (select count(*) = 0 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074'),
+  'label and category corrections do not alter orders or create notices'
+);
+
+select set_config(
+  'test.c7_price_menu',
+  pg_catalog.replace(current_setting('test.c7_label_menu'),
+    '"basePriceTwd":100', '"basePriceTwd":120'),
+  true
+);
+select set_config(
+  'test.c7_price_result',
+  public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    2,
+    current_setting('test.c7_price_menu')::jsonb,
+    '{}'::uuid[]
+  )::text,
+  true
+);
+select is(
+  pg_catalog.jsonb_array_length(
+    current_setting('test.c7_price_result')::jsonb #> '{impact,affectedLines}'
+  ),
+  2,
+  'price correction reports every affected line'
+);
+select ok(
+  (select count(*) = 2 and min(unit_price_twd) = 120
+      and max(unit_price_twd) = 120 and min(version) = 2
+    from public.order_lines
+    where room_id = '74000000-0000-4000-8000-000000000074'),
+  'price correction recalculates every affected line'
+);
+select ok(
+  (select count(*) = 2
+      and count(distinct affected_participant_id) = 2
+    from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074'
+      and notice_type = 'price_changed')
+  and not exists (
+    select 1 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074'
+      and not payload ?& array[
+        'itemId', 'itemName', 'orderLineId',
+        'previousUnitPriceTwd', 'unitPriceTwd'
+      ]
+  ),
+  'price changes create participant-specific notices with structured impact'
+);
+select is(
+  (select version from public.rooms
+    where id = '74000000-0000-4000-8000-000000000074'),
+  3::bigint,
+  'each successful correction increments the room version'
+);
+
+select set_config(
+  'test.c7_delete_menu',
+  '[{"id":"78000000-0000-4000-8000-000000000078","name":"餐點","items":[{"id":"7a000000-0000-4000-8000-00000000007a","name":"紅茶","description":null,"basePriceTwd":40,"optionGroups":[]}]}]',
+  true
+);
+select set_config(
+  'test.c7_delete_preview',
+  public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    3,
+    current_setting('test.c7_delete_menu')::jsonb,
+    array['7b000000-0000-4000-8000-00000000007b'::uuid]
+  )::text,
+  true
+);
+select ok(
+  current_setting('test.c7_delete_preview')::jsonb->>'outcome'
+    = 'confirmation_required'
+  and pg_catalog.jsonb_array_length(
+    current_setting('test.c7_delete_preview')::jsonb
+      #> '{impact,affectedLines}'
+  ) = 2,
+  'mismatched destructive confirmation returns a fresh complete preview'
+);
+select ok(
+  (select count(*) = 2 from public.order_lines
+    where room_id = '74000000-0000-4000-8000-000000000074')
+  and exists (
+    select 1 from public.menu_items
+    where id = '79000000-0000-4000-8000-000000000079'
+  ),
+  'mismatched destructive confirmation leaves menu and orders unchanged'
+);
+
+select set_config(
+  'test.c7_delete_result',
+  public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    3,
+    current_setting('test.c7_delete_menu')::jsonb,
+    array[
+      '7c000000-0000-4000-8000-00000000007c'::uuid,
+      '7b000000-0000-4000-8000-00000000007b'::uuid
+    ]
+  )::text,
+  true
+);
+select is(
+  current_setting('test.c7_delete_result')::jsonb->>'outcome',
+  'corrected',
+  'an exact destructive confirmation commits the deletion'
+);
+select ok(
+  not exists (
+    select 1 from public.order_lines
+    where room_id = '74000000-0000-4000-8000-000000000074'
+  )
+  and (select count(*) = 2 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074'
+      and notice_type = 'order_cancelled'),
+  'confirmed deletion cancels affected lines and persists cancellation notices'
+);
+
+update public.rooms set status = 'locked'
+where id = '74000000-0000-4000-8000-000000000074';
+select throws_ok(
+  $$select public.correct_open_menu(
+    '74000000-0000-4000-8000-000000000074',
+    '71000000-0000-4000-8000-000000000071',
+    4,
+    current_setting('test.c7_delete_menu')::jsonb,
+    '{}'::uuid[]
+  )$$,
+  'P2010',
+  'room must be open for correction',
+  'every correction is rejected after the locked room row is read'
+);
+
+insert into public.room_notices (
+  id, room_id, notice_type, affected_participant_id, payload
+) values (
+  '7d000000-0000-4000-8000-00000000007d',
+  '74000000-0000-4000-8000-000000000074',
+  'order_cancelled',
+  null,
+  '{"itemName":"全體通知"}'::jsonb
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '72000000-0000-4000-8000-000000000072',
+  true
+);
+select lives_ok(
+  $$select public.mark_room_notice_read(
+    '74000000-0000-4000-8000-000000000074',
+    (select id from public.room_notices
+      where room_id = '74000000-0000-4000-8000-000000000074'
+        and affected_participant_id =
+          '76000000-0000-4000-8000-000000000076'
+        and notice_type = 'order_cancelled'
+      limit 1)
+  )$$,
+  'the affected participant can mark a notice read'
+);
+select ok(
+  (select count(*) = 3 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074')
+  and (select count(*) = 1 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074'
+      and affected_participant_id =
+        '76000000-0000-4000-8000-000000000076'
+      and notice_type = 'order_cancelled'
+      and read_at is not null)
+  and (select read_at is null from public.room_notices
+    where id = '7d000000-0000-4000-8000-00000000007d'),
+  'marking read persists per participant without deleting or reading global notices'
+);
+select throws_ok(
+  $$select public.mark_room_notice_read(
+    '74000000-0000-4000-8000-000000000074',
+    '7d000000-0000-4000-8000-00000000007d'
+  )$$,
+  'P2013',
+  'notice not found for participant',
+  'a participant cannot mark a global notice through the participant read boundary'
+);
+select ok(
+  (select count(*) = 3 from public.room_notices
+    where room_id = '74000000-0000-4000-8000-000000000074')
+  and (select read_at is null from public.room_notices
+    where id = '7d000000-0000-4000-8000-00000000007d'),
+  'a rejected global mark-read leaves every notice persisted and the global notice unread'
+);
+select set_config(
+  'request.jwt.claim.sub',
+  '73000000-0000-4000-8000-000000000073',
+  true
+);
+select throws_ok(
+  $$select public.mark_room_notice_read(
+    '74000000-0000-4000-8000-000000000074',
+    (select id from public.room_notices
+      where room_id = '74000000-0000-4000-8000-000000000074'
+        and affected_participant_id =
+          '76000000-0000-4000-8000-000000000076'
+      limit 1)
+  )$$,
+  'P2013',
+  'notice not found for participant',
+  'a participant cannot mark another participant notice read'
+);
+reset role;
+
 select ok(
   pg_temp.c2_room_cascade_has_no_orphans(),
   'deleting a host user cascades its room and all collaborative rows without orphans'
@@ -3031,6 +3368,9 @@ delete from realtime.messages
 where event in ('c2-broadcast', 'c2-presence');
 delete from auth.users
 where id in (
+  '71000000-0000-4000-8000-000000000071',
+  '72000000-0000-4000-8000-000000000072',
+  '73000000-0000-4000-8000-000000000073',
   'b1000000-0000-4000-8000-000000000001',
   'b2000000-0000-4000-8000-000000000002',
   'c1000000-0000-4000-8000-000000000001',

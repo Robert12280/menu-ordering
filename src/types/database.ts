@@ -728,6 +728,16 @@ export type Database = {
         }
         Returns: boolean
       }
+      correct_open_menu: {
+        Args: {
+          p_categories: Json
+          p_confirm_affected_line_ids: string[]
+          p_expected_version: number
+          p_host_user_id: string
+          p_room_id: string
+        }
+        Returns: Json
+      }
       create_menu_image_upload: {
         Args: {
           p_byte_size: number
@@ -799,6 +809,10 @@ export type Database = {
       }
       lock_room: {
         Args: { p_expected_version: number; p_room_id: string }
+        Returns: Json
+      }
+      mark_room_notice_read: {
+        Args: { p_notice_id: string; p_room_id: string }
         Returns: Json
       }
       menu_draft_document: { Args: { p_room_id: string }; Returns: Json }

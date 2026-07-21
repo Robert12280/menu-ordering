@@ -19,14 +19,32 @@ const {
   },
 }));
 
+const { correctOpenMenu, CorrectOpenMenuError } = vi.hoisted(() => ({
+  correctOpenMenu: vi.fn(),
+  CorrectOpenMenuError: class CorrectOpenMenuError extends Error {
+    readonly status: number;
+    constructor(
+      public readonly code: string,
+      public readonly impact?: unknown,
+    ) {
+      super(code);
+      this.status = code === "confirmation_required" ? 409 : 500;
+    }
+  },
+}));
+
 vi.mock("@/features/menu/server/review", () => ({
   authorizeMenuHost,
   loadMenuReview,
   saveMenuDraft,
   MenuReviewError,
 }));
+vi.mock("@/features/menu/server/correct-open-menu", () => ({
+  correctOpenMenu,
+  CorrectOpenMenuError,
+}));
 
-import { GET, PUT } from "./route";
+import { GET, PATCH, PUT } from "./route";
 
 const ROOM_ID = "10000000-0000-4000-8000-000000000001";
 const CATEGORY_ID = "20000000-0000-4000-8000-000000000002";
@@ -115,6 +133,61 @@ describe("/api/rooms/:roomId/menu", () => {
       { roomId: ROOM_ID, ...body },
       authorization,
     );
+  });
+
+  it("corrects an open menu through PATCH with server-authorized host identity", async () => {
+    const body = {
+      expectedVersion: 3,
+      categories: [{ id: CATEGORY_ID, name: "飲料", items: [] }],
+      confirmAffectedLineIds: [],
+    };
+    const result = {
+      outcome: "corrected",
+      roomVersion: 5,
+      draft: { ...draft, version: 4 },
+      impact: { affectedLines: [] },
+    };
+    correctOpenMenu.mockResolvedValue(result);
+
+    const response = await PATCH(request(body), context());
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(result);
+    expect(correctOpenMenu).toHaveBeenCalledWith({
+      roomId: ROOM_ID,
+      hostId: authorization.hostId,
+      ...body,
+    });
+  });
+
+  it("returns a 409 with fresh impact when destructive confirmation mismatches", async () => {
+    const impact = {
+      affectedLines: [
+        {
+          lineId: "40000000-0000-4000-8000-000000000004",
+          itemName: "牛肉麵",
+          kind: "order_cancelled",
+        },
+      ],
+    };
+    correctOpenMenu.mockRejectedValue(
+      new CorrectOpenMenuError("confirmation_required", impact),
+    );
+
+    const response = await PATCH(
+      request({
+        expectedVersion: 3,
+        categories: [],
+        confirmAffectedLineIds: [],
+      }),
+      context(),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "confirmation_required" },
+      impact,
+    });
   });
 
   it("compares Origin with the public Host instead of the internal listener URL", async () => {

@@ -1,13 +1,15 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getRoomSnapshot, notFound } = vi.hoisted(() => ({
+const { getRoomSnapshot, markRoomNoticeRead, notFound } = vi.hoisted(() => ({
   getRoomSnapshot: vi.fn(),
+  markRoomNoticeRead: vi.fn(),
   notFound: vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }),
 }));
 
 vi.mock("@/features/rooms/server/snapshot", () => ({
   getRoomSnapshot,
+  markRoomNoticeRead,
   RoomSnapshotError: class RoomSnapshotError extends Error {},
 }));
 vi.mock("next/navigation", () => ({ notFound }));

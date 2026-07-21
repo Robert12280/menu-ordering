@@ -20,6 +20,7 @@ import {
   type RoomSyncStatus,
 } from "@/features/realtime/browser/room-channel";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
+import { RoomNotices } from "@/features/rooms/ui/room-notices";
 import { ItemCustomizer } from "./item-customizer";
 import { MenuBrowser } from "./menu-browser";
 
@@ -35,6 +36,7 @@ interface OrderTabsProps {
   initialSnapshot: RoomSnapshot;
   saveLine: (input: OrderLineInput) => Promise<OrderLineView>;
   removeLine: (input: RemoveLineInput) => Promise<unknown>;
+  markNoticeRead?: (noticeId: string) => Promise<unknown>;
   enableRealtime?: boolean;
 }
 
@@ -62,6 +64,7 @@ export function OrderTabs({
   initialSnapshot,
   saveLine,
   removeLine,
+  markNoticeRead,
   enableRealtime = false,
 }: OrderTabsProps) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
@@ -379,6 +382,16 @@ export function OrderTabs({
           );
         })}
       </ul>
+
+      {markNoticeRead ? (
+        <RoomNotices
+          notices={snapshot.notices}
+          currentParticipantId={snapshot.currentParticipantId}
+          onMarkRead={async (noticeId) => {
+            await markNoticeRead(noticeId);
+          }}
+        />
+      ) : null}
 
       {syncStatus === "syncing" ? <p role="status" className="sync-status">同步中</p> : null}
       {syncStatus === "offline" ? <p role="status" className="sync-status">離線</p> : null}

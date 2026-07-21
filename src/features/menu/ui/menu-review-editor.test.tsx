@@ -330,6 +330,97 @@ describe("MenuReviewEditor", () => {
     );
   });
 
+  it("sends published menu edits through the correction entrypoint", async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          outcome: "corrected",
+          roomVersion: 9,
+          draft: { ...initialDraft(), version: 8 },
+          impact: { affectedLines: [] },
+        }),
+      ),
+    );
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    const name = screen.getByLabelText("品項 1 名稱");
+    await user.clear(name);
+    await user.type(name, "紅燒牛肉麵");
+    await user.click(screen.getByRole("button", { name: "套用菜單修正" }));
+
+    expect(fetch).toHaveBeenCalledWith(
+      `/api/rooms/${ROOM_ID}/menu`,
+      expect.objectContaining({ method: "PATCH" }),
+    );
+    const request = vi.mocked(fetch).mock.calls[0][1];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      expectedVersion: 7,
+      confirmAffectedLineIds: [],
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("已發布");
+  });
+
+  it("shows a fresh cancellation preview and retries with the exact affected lines", async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    const impact = {
+      affectedLines: [
+        {
+          lineId: "70000000-0000-4000-8000-000000000007",
+          participantId: "80000000-0000-4000-8000-000000000008",
+          itemId: "30000000-0000-4000-8000-000000000003",
+          itemName: "牛肉麵",
+          kind: "order_cancelled",
+          previousUnitPriceTwd: 180,
+          unitPriceTwd: null,
+        },
+      ],
+    };
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: { code: "confirmation_required" },
+            impact,
+          }),
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            outcome: "corrected",
+            roomVersion: 9,
+            draft: { version: 8, categories: [], warnings: [] },
+            impact,
+          }),
+        ),
+      );
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    await user.click(screen.getByRole("button", { name: "刪除品項 1" }));
+    await user.click(screen.getByRole("button", { name: "套用菜單修正" }));
+
+    expect(screen.getByRole("alertdialog", { name: "確認取消受影響點餐" })).toBeVisible();
+    expect(screen.getByText("牛肉麵")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "確認取消 1 筆點餐並套用" }),
+    );
+
+    const retry = vi.mocked(fetch).mock.calls[1][1];
+    expect(JSON.parse(String(retry?.body)).confirmAffectedLineIds).toEqual([
+      "70000000-0000-4000-8000-000000000007",
+    ]);
+  });
+
   it("recovers a valid room-scoped session token without rotating it", async () => {
     window.sessionStorage.setItem(
       `room:${ROOM_ID}:invite-token`,

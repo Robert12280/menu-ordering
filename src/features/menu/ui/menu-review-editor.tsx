@@ -19,7 +19,18 @@ interface MenuReviewEditorProps {
   onPublished?: (path: string) => void;
 }
 
-type SaveState = "idle" | "saving" | "saved" | "publishing" | "rotating";
+type SaveState =
+  | "idle"
+  | "saving"
+  | "saved"
+  | "publishing"
+  | "correcting"
+  | "rotating";
+
+interface CorrectionImpactLine {
+  lineId: string;
+  itemName: string;
+}
 
 interface PublishedInvite {
   roomId: string;
@@ -94,6 +105,9 @@ export function MenuReviewEditor({
   const [errorMessage, setErrorMessage] = useState<string>();
   const [isPublished, setIsPublished] = useState(initiallyPublished);
   const [publishedInvite, setPublishedInvite] = useState<PublishedInvite>();
+  const [pendingCorrection, setPendingCorrection] = useState<
+    CorrectionImpactLine[]
+  >();
   const [recoveryCheckedRoomId, setRecoveryCheckedRoomId] = useState<
     string | null
   >(initiallyPublished ? null : roomId);
@@ -241,6 +255,46 @@ export function MenuReviewEditor({
     }
   }
 
+  async function correctPublishedMenu(confirmAffectedLineIds: string[] = []) {
+    if (validateMenuDraft(draft).length > 0 || saveState === "correcting") return;
+    setSaveState("correcting");
+    setErrorMessage(undefined);
+    try {
+      const response = await fetch(`/api/rooms/${roomId}/menu`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedVersion: draft.version,
+          categories: draft.categories,
+          confirmAffectedLineIds,
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            draft?: MenuDraft;
+            error?: { code?: string };
+            impact?: { affectedLines?: CorrectionImpactLine[] };
+          }
+        | null;
+      if (
+        response.status === 409 &&
+        body?.error?.code === "confirmation_required" &&
+        Array.isArray(body.impact?.affectedLines)
+      ) {
+        setPendingCorrection(body.impact.affectedLines);
+        setSaveState("saved");
+        return;
+      }
+      if (!response.ok || !body?.draft) throw new Error("correction_failed");
+      setDraft(body.draft);
+      setPendingCorrection(undefined);
+      setSaveState("saved");
+    } catch {
+      setSaveState("saved");
+      setErrorMessage("菜單修正失敗，編輯內容仍保留");
+    }
+  }
+
   async function publish() {
     if (issues.length > 0 || saveState === "publishing" || isPublished) return;
     const saved = await saveDraft();
@@ -365,6 +419,7 @@ export function MenuReviewEditor({
   const busy =
     saveState === "saving" ||
     saveState === "publishing" ||
+    saveState === "correcting" ||
     saveState === "rotating";
 
   return (
@@ -414,7 +469,7 @@ export function MenuReviewEditor({
           role="tabpanel"
           aria-labelledby="menu-editor-tab"
         >
-          <fieldset disabled={isPublished} className="menu-editor-fields">
+          <fieldset disabled={busy} className="menu-editor-fields">
             <legend className="visually-hidden">菜單欄位</legend>
           {draft.warnings.length > 0 ? (
             <fieldset>
@@ -951,12 +1006,42 @@ export function MenuReviewEditor({
           </ul>
         ) : null}
         {errorMessage ? <p role="alert">{errorMessage}</p> : null}
+        {pendingCorrection ? (
+          <section role="alertdialog" aria-label="確認取消受影響點餐">
+            <p>此修正會取消 {pendingCorrection.length} 筆既有點餐。</p>
+            <ul>
+              {pendingCorrection.map((line) => (
+                <li key={line.lineId}>{line.itemName}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void correctPublishedMenu(
+                  pendingCorrection.map((line) => line.lineId),
+                )
+              }
+            >
+              確認取消 {pendingCorrection.length} 筆點餐並套用
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setPendingCorrection(undefined)}
+            >
+              返回編輯
+            </button>
+          </section>
+        ) : null}
         <button
           type="button"
-          disabled={busy || isPublished}
-          onClick={() => void saveDraft()}
+          disabled={busy || (isPublished && issues.length > 0)}
+          onClick={() =>
+            void (isPublished ? correctPublishedMenu() : saveDraft())
+          }
         >
-          儲存草稿
+          {isPublished ? "套用菜單修正" : "儲存草稿"}
         </button>
         <button
           type="button"

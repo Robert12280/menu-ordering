@@ -13,6 +13,11 @@ export interface RoomNoticeView {
   kind: "price_changed" | "order_cancelled";
   message: string;
   affectedParticipantId: string | null;
+  itemId?: string;
+  itemName?: string;
+  orderLineId?: string;
+  previousUnitPriceTwd?: number;
+  unitPriceTwd?: number | null;
   createdAt: string;
   readAt: string | null;
 }

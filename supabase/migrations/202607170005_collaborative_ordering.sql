@@ -1840,6 +1840,489 @@ begin
 end;
 $$;
 
+create function public.correct_open_menu(
+  p_room_id uuid,
+  p_host_user_id uuid,
+  p_expected_version bigint,
+  p_categories jsonb,
+  p_confirm_affected_line_ids uuid[]
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  target_room public.rooms%rowtype;
+  category_record record;
+  item_record record;
+  group_record record;
+  option_record record;
+  category_id uuid;
+  item_id uuid;
+  group_id uuid;
+  destructive_line_ids uuid[];
+  confirmed_line_ids uuid[];
+  cancellation_impact jsonb := '[]'::jsonb;
+  price_impact jsonb := '[]'::jsonb;
+  next_draft jsonb;
+  next_snapshot jsonb;
+begin
+  select rooms.*
+  into target_room
+  from public.rooms
+  where rooms.id = p_room_id
+  for update;
+
+  if not found or target_room.host_user_id is distinct from p_host_user_id then
+    raise exception using
+      errcode = '42501', message = 'room not found or not owned by host';
+  end if;
+  if target_room.status <> 'open' then
+    raise exception using
+      errcode = 'P2010', message = 'room must be open for correction';
+  end if;
+  if target_room.menu_version <> p_expected_version then
+    raise exception using
+      errcode = 'P2011', message = 'stale menu version';
+  end if;
+
+  perform 1 from public.categories
+  where room_id = p_room_id order by id for update;
+  perform 1 from public.menu_items
+  where room_id = p_room_id order by id for update;
+  perform 1 from public.option_groups
+  where room_id = p_room_id order by id for update;
+  perform 1 from public.menu_options
+  where room_id = p_room_id order by id for update;
+  perform 1 from public.order_lines
+  where room_id = p_room_id order by id for update;
+
+  perform public.assert_menu_draft_payload(
+    p_room_id, p_categories, '[]'::jsonb
+  );
+  if not exists (
+    select 1
+    from pg_catalog.jsonb_array_elements(p_categories) as category(value)
+    cross join lateral pg_catalog.jsonb_array_elements(
+      category.value->'items'
+    ) as item(value)
+  ) then
+    raise exception using errcode = '22023', message = 'invalid menu draft';
+  end if;
+
+  select coalesce(pg_catalog.array_agg(affected.id order by affected.id), '{}')
+  into destructive_line_ids
+  from (
+    select distinct order_lines.id
+    from public.order_lines
+    where order_lines.room_id = p_room_id
+      and (
+        not exists (
+          select 1
+          from pg_catalog.jsonb_array_elements(
+            pg_catalog.jsonb_path_query_array(p_categories, '$[*].items[*]')
+          ) as next_item(value)
+          where next_item.value->>'id' = order_lines.item_id::text
+        )
+        or exists (
+          select 1
+          from public.option_groups
+          where option_groups.room_id = p_room_id
+            and option_groups.menu_item_id = order_lines.item_id
+            and not exists (
+              select 1
+              from pg_catalog.jsonb_array_elements(
+                pg_catalog.jsonb_path_query_array(
+                  p_categories, '$[*].items[*].optionGroups[*]'
+                )
+              ) as next_group(value)
+              where next_group.value->>'id' = option_groups.id::text
+            )
+        )
+        or exists (
+          select 1
+          from public.order_line_options
+          where order_line_options.room_id = p_room_id
+            and order_line_options.order_line_id = order_lines.id
+            and not exists (
+              select 1
+              from pg_catalog.jsonb_array_elements(
+                pg_catalog.jsonb_path_query_array(
+                  p_categories,
+                  '$[*].items[*].optionGroups[*].options[*]'
+                )
+              ) as next_option(value)
+              where next_option.value->>'id'
+                = order_line_options.option_id::text
+            )
+        )
+      )
+  ) as affected;
+
+  select coalesce(pg_catalog.array_agg(line_id order by line_id), '{}')
+  into confirmed_line_ids
+  from pg_catalog.unnest(
+    coalesce(p_confirm_affected_line_ids, '{}'::uuid[])
+  ) as confirmation(line_id);
+
+  select coalesce(pg_catalog.jsonb_agg(
+    pg_catalog.jsonb_build_object(
+      'lineId', order_lines.id,
+      'participantId', order_lines.participant_id,
+      'itemId', order_lines.item_id,
+      'itemName', menu_items.name,
+      'kind', 'order_cancelled',
+      'previousUnitPriceTwd', order_lines.unit_price_twd,
+      'unitPriceTwd', null
+    ) order by order_lines.id
+  ), '[]'::jsonb)
+  into cancellation_impact
+  from public.order_lines
+  join public.menu_items
+    on menu_items.room_id = order_lines.room_id
+    and menu_items.id = order_lines.item_id
+  where order_lines.room_id = p_room_id
+    and order_lines.id = any(destructive_line_ids);
+
+  if confirmed_line_ids is distinct from destructive_line_ids then
+    return pg_catalog.jsonb_build_object(
+      'outcome', 'confirmation_required',
+      'roomVersion', target_room.version,
+      'impact', pg_catalog.jsonb_build_object(
+        'affectedLines', cancellation_impact
+      )
+    );
+  end if;
+
+  with impacted as materialized (
+    select
+      order_lines.id,
+      order_lines.participant_id,
+      order_lines.item_id,
+      menu_items.name as item_name,
+      order_lines.unit_price_twd
+    from public.order_lines
+    join public.menu_items
+      on menu_items.room_id = order_lines.room_id
+      and menu_items.id = order_lines.item_id
+    where order_lines.room_id = p_room_id
+      and order_lines.id = any(destructive_line_ids)
+  ), inserted_notices as (
+    insert into public.room_notices (
+      room_id, notice_type, affected_participant_id, payload
+    )
+    select
+      p_room_id,
+      'order_cancelled',
+      impacted.participant_id,
+      pg_catalog.jsonb_build_object(
+        'orderLineId', impacted.id,
+        'itemId', impacted.item_id,
+        'itemName', impacted.item_name,
+        'previousUnitPriceTwd', impacted.unit_price_twd,
+        'unitPriceTwd', null
+      )
+    from impacted
+    returning id
+  )
+  delete from public.order_lines
+  using impacted
+  where order_lines.id = impacted.id;
+
+  delete from public.menu_options
+  where menu_options.room_id = p_room_id
+    and not exists (
+      select 1
+      from pg_catalog.jsonb_array_elements(
+        pg_catalog.jsonb_path_query_array(
+          p_categories, '$[*].items[*].optionGroups[*].options[*]'
+        )
+      ) as next_option(value)
+      where next_option.value->>'id' = menu_options.id::text
+    );
+  delete from public.option_groups
+  where option_groups.room_id = p_room_id
+    and not exists (
+      select 1
+      from pg_catalog.jsonb_array_elements(
+        pg_catalog.jsonb_path_query_array(
+          p_categories, '$[*].items[*].optionGroups[*]'
+        )
+      ) as next_group(value)
+      where next_group.value->>'id' = option_groups.id::text
+    );
+  delete from public.menu_items
+  where menu_items.room_id = p_room_id
+    and not exists (
+      select 1
+      from pg_catalog.jsonb_array_elements(
+        pg_catalog.jsonb_path_query_array(p_categories, '$[*].items[*]')
+      ) as next_item(value)
+      where next_item.value->>'id' = menu_items.id::text
+    );
+  delete from public.categories
+  where categories.room_id = p_room_id
+    and not exists (
+      select 1
+      from pg_catalog.jsonb_array_elements(p_categories) as next_category(value)
+      where next_category.value->>'id' = categories.id::text
+    );
+
+  update public.menu_options
+  set position = position + 1000000
+  where room_id = p_room_id;
+  update public.option_groups
+  set position = position + 1000000
+  where room_id = p_room_id;
+  update public.menu_items
+  set position = position + 1000000
+  where room_id = p_room_id;
+  update public.categories
+  set position = position + 1000000
+  where room_id = p_room_id;
+
+  for category_record in
+    select value, ordinality
+    from pg_catalog.jsonb_array_elements(p_categories)
+      with ordinality as category(value, ordinality)
+    order by ordinality
+  loop
+    category_id := (category_record.value->>'id')::uuid;
+    insert into public.categories (id, room_id, name, position)
+    values (
+      category_id,
+      p_room_id,
+      category_record.value->>'name',
+      category_record.ordinality - 1
+    )
+    on conflict (id) do update
+    set name = excluded.name,
+        position = excluded.position;
+
+    for item_record in
+      select value, ordinality
+      from pg_catalog.jsonb_array_elements(category_record.value->'items')
+        with ordinality as item(value, ordinality)
+      order by ordinality
+    loop
+      item_id := (item_record.value->>'id')::uuid;
+      insert into public.menu_items (
+        id, room_id, category_id, name, description, base_price_twd, position
+      ) values (
+        item_id,
+        p_room_id,
+        category_id,
+        item_record.value->>'name',
+        case
+          when item_record.value->'description' = 'null'::jsonb then null
+          else item_record.value->>'description'
+        end,
+        (item_record.value->>'basePriceTwd')::integer,
+        item_record.ordinality - 1
+      )
+      on conflict (id) do update
+      set category_id = excluded.category_id,
+          name = excluded.name,
+          description = excluded.description,
+          base_price_twd = excluded.base_price_twd,
+          position = excluded.position;
+
+      for group_record in
+        select value, ordinality
+        from pg_catalog.jsonb_array_elements(item_record.value->'optionGroups')
+          with ordinality as option_group(value, ordinality)
+        order by ordinality
+      loop
+        group_id := (group_record.value->>'id')::uuid;
+        insert into public.option_groups (
+          id, room_id, menu_item_id, name, min_select, max_select, position
+        ) values (
+          group_id,
+          p_room_id,
+          item_id,
+          group_record.value->>'name',
+          (group_record.value->>'minSelect')::integer,
+          (group_record.value->>'maxSelect')::integer,
+          group_record.ordinality - 1
+        )
+        on conflict (id) do update
+        set menu_item_id = excluded.menu_item_id,
+            name = excluded.name,
+            min_select = excluded.min_select,
+            max_select = excluded.max_select,
+            position = excluded.position;
+
+        for option_record in
+          select value, ordinality
+          from pg_catalog.jsonb_array_elements(group_record.value->'options')
+            with ordinality as menu_option(value, ordinality)
+          order by ordinality
+        loop
+          insert into public.menu_options (
+            id, room_id, option_group_id, name, price_delta_twd, position
+          ) values (
+            (option_record.value->>'id')::uuid,
+            p_room_id,
+            group_id,
+            option_record.value->>'name',
+            (option_record.value->>'priceDeltaTwd')::integer,
+            option_record.ordinality - 1
+          )
+          on conflict (id) do update
+          set option_group_id = excluded.option_group_id,
+              name = excluded.name,
+              price_delta_twd = excluded.price_delta_twd,
+              position = excluded.position;
+        end loop;
+      end loop;
+    end loop;
+  end loop;
+
+  with recalculated as materialized (
+    select
+      order_lines.id,
+      order_lines.participant_id,
+      order_lines.item_id,
+      menu_items.name as item_name,
+      order_lines.unit_price_twd as previous_unit_price_twd,
+      menu_items.base_price_twd
+        + coalesce(pg_catalog.sum(menu_options.price_delta_twd), 0)::integer
+          as next_unit_price_twd
+    from public.order_lines
+    join public.menu_items
+      on menu_items.room_id = order_lines.room_id
+      and menu_items.id = order_lines.item_id
+    left join public.order_line_options
+      on order_line_options.room_id = order_lines.room_id
+      and order_line_options.order_line_id = order_lines.id
+    left join public.menu_options
+      on menu_options.room_id = order_line_options.room_id
+      and menu_options.id = order_line_options.option_id
+    where order_lines.room_id = p_room_id
+    group by order_lines.id, menu_items.id
+  ), changed as (
+    update public.order_lines
+    set unit_price_twd = recalculated.next_unit_price_twd,
+        version = order_lines.version + 1
+    from recalculated
+    where order_lines.id = recalculated.id
+      and order_lines.unit_price_twd
+        is distinct from recalculated.next_unit_price_twd
+    returning
+      order_lines.id,
+      recalculated.participant_id,
+      recalculated.item_id,
+      recalculated.item_name,
+      recalculated.previous_unit_price_twd,
+      recalculated.next_unit_price_twd
+  ), inserted_notices as (
+    insert into public.room_notices (
+      room_id, notice_type, affected_participant_id, payload
+    )
+    select
+      p_room_id,
+      'price_changed',
+      changed.participant_id,
+      pg_catalog.jsonb_build_object(
+        'orderLineId', changed.id,
+        'itemId', changed.item_id,
+        'itemName', changed.item_name,
+        'previousUnitPriceTwd', changed.previous_unit_price_twd,
+        'unitPriceTwd', changed.next_unit_price_twd
+      )
+    from changed
+    returning id
+  )
+  select coalesce(pg_catalog.jsonb_agg(
+    pg_catalog.jsonb_build_object(
+      'lineId', changed.id,
+      'participantId', changed.participant_id,
+      'itemId', changed.item_id,
+      'itemName', changed.item_name,
+      'kind', 'price_changed',
+      'previousUnitPriceTwd', changed.previous_unit_price_twd,
+      'unitPriceTwd', changed.next_unit_price_twd
+    ) order by changed.id
+  ), '[]'::jsonb)
+  into price_impact
+  from changed;
+
+  update public.rooms
+  set version = version + 1,
+      menu_version = menu_version + 1,
+      last_activity_at = now()
+  where id = p_room_id
+  returning * into target_room;
+
+  next_draft := (
+    public.menu_draft_document(p_room_id) - 'warnings'
+  ) || pg_catalog.jsonb_build_object('warnings', '[]'::jsonb);
+  next_snapshot := public.menu_snapshot_document(p_room_id);
+  insert into public.published_menu_snapshots (
+    room_id, menu_version, snapshot
+  ) values (p_room_id, target_room.menu_version, next_snapshot);
+
+  return pg_catalog.jsonb_build_object(
+    'outcome', 'corrected',
+    'roomVersion', target_room.version,
+    'draft', next_draft,
+    'impact', pg_catalog.jsonb_build_object(
+      'affectedLines', cancellation_impact || price_impact
+    )
+  );
+end;
+$$;
+
+create function public.mark_room_notice_read(
+  p_room_id uuid,
+  p_notice_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  caller_participant_id uuid;
+  target_notice public.room_notices%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception using errcode = '42501', message = 'authentication required';
+  end if;
+
+  select participants.id
+  into caller_participant_id
+  from public.participants
+  where participants.room_id = p_room_id
+    and participants.user_id = auth.uid();
+
+  select room_notices.*
+  into target_notice
+  from public.room_notices
+  where room_notices.room_id = p_room_id
+    and room_notices.id = p_notice_id
+    and room_notices.affected_participant_id = caller_participant_id
+  for update;
+
+  if not found then
+    raise exception using
+      errcode = 'P2013', message = 'notice not found for participant';
+  end if;
+
+  update public.room_notices
+  set read_at = coalesce(read_at, now())
+  where id = target_notice.id
+  returning * into target_notice;
+
+  return pg_catalog.jsonb_build_object(
+    'outcome', 'read',
+    'noticeId', target_notice.id,
+    'readAt', target_notice.read_at
+  );
+end;
+$$;
+
 alter table public.participants enable row level security;
 alter table public.order_lines enable row level security;
 alter table public.order_line_options enable row level security;
@@ -1912,6 +2395,11 @@ revoke all on function public.delete_order_line(
   uuid, uuid, bigint, uuid
 ) from public, anon;
 revoke all on function public.lock_room(uuid, bigint) from public, anon;
+revoke all on function public.correct_open_menu(
+  uuid, uuid, bigint, jsonb, uuid[]
+) from public, anon, authenticated;
+revoke all on function public.mark_room_notice_read(uuid, uuid)
+from public, anon;
 
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_room_host(uuid) to authenticated;
@@ -1926,6 +2414,11 @@ grant execute on function public.delete_order_line(
   uuid, uuid, bigint, uuid
 ) to authenticated;
 grant execute on function public.lock_room(uuid, bigint) to authenticated;
+grant execute on function public.correct_open_menu(
+  uuid, uuid, bigint, jsonb, uuid[]
+) to service_role;
+grant execute on function public.mark_room_notice_read(uuid, uuid)
+to authenticated;
 
 alter table realtime.messages enable row level security;
 
