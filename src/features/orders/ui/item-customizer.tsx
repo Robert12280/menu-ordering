@@ -22,6 +22,7 @@ interface ItemCustomizerProps {
   item: MenuItem;
   initialLine?: OrderLineView;
   originElement: HTMLElement | null;
+  fallbackFocusElementId?: string;
   disabled?: boolean;
   onClose: () => void;
   onSubmit: (selection: CustomizerSelection) => Promise<unknown> | unknown;
@@ -36,6 +37,7 @@ export function ItemCustomizer({
   item,
   initialLine,
   originElement,
+  fallbackFocusElementId,
   disabled = false,
   onClose,
   onSubmit,
@@ -43,6 +45,7 @@ export function ItemCustomizer({
 }: ItemCustomizerProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const focusReturnRef = useRef<HTMLElement | null>(originElement);
   const [selected, setSelected] = useState(() => selectedIds(initialLine));
   const [quantity, setQuantity] = useState(initialLine?.quantity ?? 1);
   const [pending, setPending] = useState(false);
@@ -74,12 +77,26 @@ export function ItemCustomizer({
   );
 
   useEffect(() => {
+    focusReturnRef.current = originElement;
     closeRef.current?.focus();
-    return () => originElement?.focus();
-  }, [originElement]);
+    return () => {
+      const target = focusReturnRef.current?.isConnected
+        ? focusReturnRef.current
+        : fallbackFocusElementId
+          ? document.getElementById(fallbackFocusElementId)
+          : null;
+      target?.focus();
+    };
+  }, [fallbackFocusElementId, originElement]);
 
-  function close() {
-    originElement?.focus();
+  function close(returnFocusTo = originElement) {
+    const target = returnFocusTo?.isConnected
+      ? returnFocusTo
+      : fallbackFocusElementId
+        ? document.getElementById(fallbackFocusElementId)
+        : null;
+    focusReturnRef.current = target;
+    target?.focus();
     onClose();
   }
 
@@ -107,17 +124,17 @@ export function ItemCustomizer({
     }
   }
 
-  function choose(groupId: string, optionId: string, single: boolean) {
+  function choose(groupId: string, optionId: string | null, single: boolean) {
     const group = item.optionGroups.find((candidate) => candidate.id === groupId);
     if (!group) return;
     setSelected((current) => {
       const next = new Set(current);
       if (single) {
         group.options.forEach((option) => next.delete(option.id));
-        next.add(optionId);
-      } else if (next.has(optionId)) {
+        if (optionId) next.add(optionId);
+      } else if (optionId && next.has(optionId)) {
         next.delete(optionId);
-      } else if (
+      } else if (optionId &&
         group.options.filter((option) => next.has(option.id)).length <
         group.maxSelect
       ) {
@@ -152,7 +169,7 @@ export function ItemCustomizer({
     setError(null);
     try {
       await onRemove();
-      close();
+      close(null);
     } catch {
       setError("移除失敗，請再試一次");
     } finally {
@@ -178,7 +195,7 @@ export function ItemCustomizer({
             <h2 id={`customizer-${item.id}`}>自訂{item.name}</h2>
             {item.description ? <p>{item.description}</p> : null}
           </div>
-          <button ref={closeRef} type="button" className="icon-button" aria-label="關閉" onClick={close}>×</button>
+          <button ref={closeRef} type="button" className="icon-button" aria-label="關閉" onClick={() => close()}>×</button>
         </header>
 
         <div className="customizer-options">
@@ -199,6 +216,22 @@ export function ItemCustomizer({
                   </p>
                 ) : null}
                 <div className="option-list">
+                  {group.minSelect === 0 && group.maxSelect === 1 ? (
+                    <label>
+                      <span>
+                        <input
+                          type="radio"
+                          name={`group-${group.id}`}
+                          aria-label={`不選擇${group.name}`}
+                          checked={count === 0}
+                          disabled={disabled || pending}
+                          onChange={() => choose(group.id, null, true)}
+                        />
+                        不選擇
+                      </span>
+                      <span>不加價</span>
+                    </label>
+                  ) : null}
                   {group.options.map((option) => {
                     const checked = selected.has(option.id);
                     const atLimit = count >= group.maxSelect;

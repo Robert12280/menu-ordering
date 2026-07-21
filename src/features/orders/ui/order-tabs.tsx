@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import type { MenuItem } from "@/features/menu/domain/menu-snapshot";
-import type {
-  OrderLineInput,
-  OrderLineView,
-  SelectedOption,
+import {
+  canonicalizeOptions,
+  type OrderLineInput,
+  type OrderLineView,
+  type SelectedOption,
 } from "@/features/orders/domain/order";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { ItemCustomizer } from "./item-customizer";
@@ -45,6 +52,18 @@ function lineTotal(line: OrderLineView) {
   return line.quantity * line.unitPriceTwd;
 }
 
+function optionSetKey(selectedOptions: SelectedOption[]) {
+  return canonicalizeOptions(selectedOptions)
+    .map(({ groupId, optionId }) => `${groupId}:${optionId}`)
+    .join("|");
+}
+
+function hasSameTarget(left: OrderLineView, right: OrderLineView) {
+  return left.participantId === right.participantId &&
+    left.itemId === right.itemId &&
+    optionSetKey(left.selectedOptions) === optionSetKey(right.selectedOptions);
+}
+
 export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsProps) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [selectedTab, setSelectedTab] = useState<TabId>("menu");
@@ -53,6 +72,11 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
   const [error, setError] = useState<string | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
+    menu: null,
+    everyone: null,
+    mine: null,
+  });
 
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
@@ -105,9 +129,12 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
       });
       setSnapshot((current) => ({
         ...current,
-        orderLines: current.orderLines.some((candidate) => candidate.id === line.id)
-          ? current.orderLines.map((candidate) => candidate.id === line.id ? line : candidate)
-          : [...current.orderLines, line],
+        orderLines: [
+          ...current.orderLines.filter(
+            (candidate) => candidate.id !== existing?.id && !hasSameTarget(candidate, line),
+          ),
+          line,
+        ],
       }));
       markChanged(line.id);
     } catch {
@@ -139,6 +166,33 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
     }
   }
 
+  async function removeDirectly(line: OrderLineView) {
+    try {
+      await removeExisting(line);
+      tabRefs.current[selectedTab]?.focus();
+    } catch {
+      // removeExisting already exposes the recoverable failure in the UI.
+    }
+  }
+
+  function selectTab(tab: TabId, focus = false) {
+    setSelectedTab(tab);
+    if (focus) tabRefs.current[tab]?.focus();
+  }
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: TabId) {
+    const index = tabs.findIndex((candidate) => candidate.id === tab);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = tabs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    if (nextTab) selectTab(nextTab.id, true);
+  }
+
   function renderLine(line: OrderLineView, editable: boolean) {
     const item = itemById.get(line.itemId);
     if (!item) return null;
@@ -165,7 +219,7 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
         {editable && !roomLocked ? (
           <div className="order-line-actions">
             <button type="button" disabled={pending} onClick={(event) => setCustomizer({ item, line, origin: event.currentTarget })}>編輯 {item.name}</button>
-            <button type="button" disabled={pending} onClick={() => void removeExisting(line)}>移除 {item.name}</button>
+            <button type="button" disabled={pending} onClick={() => void removeDirectly(line)}>移除 {item.name}</button>
           </div>
         ) : null}
       </li>
@@ -203,10 +257,15 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
             key={tab.id}
             type="button"
             role="tab"
+            ref={(node) => {
+              tabRefs.current[tab.id] = node;
+            }}
             id={`tab-${tab.id}`}
             aria-selected={selectedTab === tab.id}
             aria-controls={`panel-${tab.id}`}
-            onClick={() => setSelectedTab(tab.id)}
+            tabIndex={selectedTab === tab.id ? 0 : -1}
+            onClick={() => selectTab(tab.id)}
+            onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
           >
             {tab.label}
           </button>
@@ -255,6 +314,7 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
           item={customizer.item}
           initialLine={customizer.line}
           originElement={customizer.origin}
+          fallbackFocusElementId={`tab-${selectedTab}`}
           disabled={pending || roomLocked}
           onClose={() => setCustomizer(null)}
           onSubmit={(selection) => persistLine(customizer.item, customizer.line, selection)}

@@ -86,6 +86,39 @@ describe("ItemCustomizer", () => {
     expect(quantity).toHaveValue(98);
   });
 
+  it("allows an optional single-choice group to return to no selection", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const optionalItem: MenuItem = {
+      ...item,
+      optionGroups: [
+        {
+          ...item.optionGroups[0],
+          name: "溫度",
+          minSelect: 0,
+        },
+      ],
+    };
+    render(
+      <ItemCustomizer
+        item={optionalItem}
+        originElement={null}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "大杯" }));
+    expect(screen.getByRole("radio", { name: "大杯" })).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "不選擇溫度" }));
+    expect(screen.getByRole("radio", { name: "不選擇溫度" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "大杯" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
+
+    expect(onSubmit).toHaveBeenCalledWith({ selectedOptions: [], quantity: 1 });
+  });
+
   it("traps focus, closes on Escape, and restores the item-card focus", async () => {
     const user = userEvent.setup();
     const origin = document.createElement("button");
