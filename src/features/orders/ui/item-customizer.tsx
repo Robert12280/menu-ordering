@@ -50,6 +50,7 @@ export function ItemCustomizer({
   const [quantity, setQuantity] = useState(initialLine?.quantity ?? 1);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const optionsLocked = initialLine !== undefined;
 
   const groupCounts = useMemo(
     () =>
@@ -125,6 +126,7 @@ export function ItemCustomizer({
   }
 
   function choose(groupId: string, optionId: string | null, single: boolean) {
+    if (optionsLocked) return;
     const group = item.optionGroups.find((candidate) => candidate.id === groupId);
     if (!group) return;
     setSelected((current) => {
@@ -149,11 +151,12 @@ export function ItemCustomizer({
     setPending(true);
     setError(null);
     try {
-      const selectedOptions = item.optionGroups.flatMap((group) =>
-        group.options
-          .filter((option) => selected.has(option.id))
-          .map((option) => ({ groupId: group.id, optionId: option.id })),
-      );
+      const selectedOptions = initialLine?.selectedOptions ??
+        item.optionGroups.flatMap((group) =>
+          group.options
+            .filter((option) => selected.has(option.id))
+            .map((option) => ({ groupId: group.id, optionId: option.id })),
+        );
       await onSubmit({ selectedOptions, quantity });
       close();
     } catch {
@@ -199,6 +202,7 @@ export function ItemCustomizer({
         </header>
 
         <div className="customizer-options">
+          {optionsLocked ? <p className="option-rule">選項已鎖定，請刪除後重選</p> : null}
           {item.optionGroups.map((group) => {
             const count = groupCounts.get(group.id) ?? 0;
             const invalid = count < group.minSelect;
@@ -224,7 +228,7 @@ export function ItemCustomizer({
                           name={`group-${group.id}`}
                           aria-label={`不選擇${group.name}`}
                           checked={count === 0}
-                          disabled={disabled || pending}
+                          disabled={disabled || pending || optionsLocked}
                           onChange={() => choose(group.id, null, true)}
                         />
                         不選擇
@@ -246,6 +250,7 @@ export function ItemCustomizer({
                             disabled={
                               disabled ||
                               pending ||
+                              optionsLocked ||
                               (group.maxSelect > 1 && !checked && atLimit)
                             }
                             onChange={() => choose(group.id, option.id, group.maxSelect === 1)}

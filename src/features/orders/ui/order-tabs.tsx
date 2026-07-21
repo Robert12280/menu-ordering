@@ -9,7 +9,6 @@ import {
 } from "react";
 import type { MenuItem } from "@/features/menu/domain/menu-snapshot";
 import {
-  canonicalizeOptions,
   type OrderLineInput,
   type OrderLineView,
   type SelectedOption,
@@ -50,18 +49,6 @@ function mutationId() {
 
 function lineTotal(line: OrderLineView) {
   return line.quantity * line.unitPriceTwd;
-}
-
-function optionSetKey(selectedOptions: SelectedOption[]) {
-  return canonicalizeOptions(selectedOptions)
-    .map(({ groupId, optionId }) => `${groupId}:${optionId}`)
-    .join("|");
-}
-
-function hasSameTarget(left: OrderLineView, right: OrderLineView) {
-  return left.participantId === right.participantId &&
-    left.itemId === right.itemId &&
-    optionSetKey(left.selectedOptions) === optionSetKey(right.selectedOptions);
 }
 
 export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsProps) {
@@ -131,7 +118,7 @@ export function OrderTabs({ initialSnapshot, saveLine, removeLine }: OrderTabsPr
         ...current,
         orderLines: [
           ...current.orderLines.filter(
-            (candidate) => candidate.id !== existing?.id && !hasSameTarget(candidate, line),
+            (candidate) => candidate.id !== existing?.id && candidate.id !== line.id,
           ),
           line,
         ],

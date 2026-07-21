@@ -9,7 +9,6 @@ const HOST_ID = "30000000-0000-4000-8000-000000000003";
 const ITEM_ID = "40000000-0000-4000-8000-000000000004";
 const GROUP_ID = "50000000-0000-4000-8000-000000000005";
 const OPTION_ID = "60000000-0000-4000-8000-000000000006";
-const ALT_OPTION_ID = "61000000-0000-4000-8000-000000000006";
 
 function snapshot(currentParticipantId = GUEST_ID): RoomSnapshot {
   return {
@@ -137,46 +136,6 @@ describe("OrderTabs", () => {
     await user.click(screen.getByRole("button", { name: "移除 珍珠奶茶" }));
     await waitFor(() => expect(removeLine).toHaveBeenCalledOnce());
     expect(screen.getByText("還沒有點餐")).toBeVisible();
-  });
-
-  it("removes the edited source line when the server merges it into a matching line", async () => {
-    const user = userEvent.setup();
-    const merged = snapshot();
-    const item = merged.categories[0].items[0];
-    item.optionGroups[0].options.push({
-      id: ALT_OPTION_ID,
-      name: "中杯",
-      priceDeltaTwd: 0,
-      position: 1,
-    });
-    const sourceLine = {
-      ...merged.orderLines[0],
-      selectedOptions: [{ groupId: GROUP_ID, optionId: ALT_OPTION_ID }],
-      quantity: 1,
-    };
-    const targetLine = {
-      id: "b0000000-0000-4000-8000-00000000000b",
-      participantId: GUEST_ID,
-      itemId: ITEM_ID,
-      selectedOptions: [{ groupId: GROUP_ID, optionId: OPTION_ID }],
-      quantity: 2,
-      unitPriceTwd: 70,
-      version: 2,
-    };
-    merged.orderLines = [sourceLine, targetLine];
-    const serverLine = { ...targetLine, quantity: 3, version: 3 };
-    const saveLine = vi.fn().mockResolvedValue(serverLine);
-    render(<OrderTabs initialSnapshot={merged} saveLine={saveLine} removeLine={vi.fn()} />);
-
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
-    await user.click(within(screen.getByTestId(`order-line-${sourceLine.id}`)).getByRole("button", { name: "編輯 珍珠奶茶" }));
-    await user.click(screen.getByRole("radio", { name: "大杯" }));
-    await user.click(screen.getByRole("button", { name: "更新我的點餐" }));
-
-    await waitFor(() => expect(screen.queryByTestId(`order-line-${sourceLine.id}`)).not.toBeInTheDocument());
-    expect(screen.getAllByTestId(/^order-line-/)).toHaveLength(1);
-    expect(screen.getByTestId(`order-line-${targetLine.id}`)).toHaveTextContent("3 份");
-    expect(screen.getByText("我的點餐 3 份")).toBeVisible();
   });
 
   it("restores focus to the active tab after removing from the customizer", async () => {

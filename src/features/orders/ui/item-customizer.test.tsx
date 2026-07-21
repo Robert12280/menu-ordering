@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MenuItem } from "@/features/menu/domain/menu-snapshot";
+import type { OrderLineView } from "@/features/orders/domain/order";
 import { ItemCustomizer } from "./item-customizer";
 
 const item: MenuItem = {
@@ -34,6 +35,19 @@ const item: MenuItem = {
       ],
     },
   ],
+};
+
+const existingLine: OrderLineView = {
+  id: "b0000000-0000-4000-8000-00000000000b",
+  participantId: "20000000-0000-4000-8000-000000000002",
+  itemId: item.id,
+  selectedOptions: [
+    { groupId: item.optionGroups[0].id, optionId: item.optionGroups[0].options[1].id },
+    { groupId: item.optionGroups[1].id, optionId: item.optionGroups[1].options[0].id },
+  ],
+  quantity: 2,
+  unitPriceTwd: 85,
+  version: 3,
 };
 
 afterEach(cleanup);
@@ -117,6 +131,49 @@ describe("ItemCustomizer", () => {
     await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
 
     expect(onSubmit).toHaveBeenCalledWith({ selectedOptions: [], quantity: 1 });
+  });
+
+  it("locks option controls when customizing an existing line", () => {
+    render(
+      <ItemCustomizer
+        item={item}
+        initialLine={existingLine}
+        originElement={null}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("選項已鎖定，請刪除後重選")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "大杯" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "珍珠" })).toBeChecked();
+    for (const control of screen.getAllByRole("radio")) expect(control).toBeDisabled();
+    for (const control of screen.getAllByRole("checkbox")) expect(control).toBeDisabled();
+    expect(screen.getByRole("button", { name: "增加數量" })).toBeEnabled();
+  });
+
+  it("submits an existing line's original options with its updated quantity", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ItemCustomizer
+        item={item}
+        initialLine={existingLine}
+        originElement={null}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "中杯" }));
+    await user.click(screen.getByRole("checkbox", { name: "椰果" }));
+    await user.click(screen.getByRole("button", { name: "增加數量" }));
+    await user.click(screen.getByRole("button", { name: "更新我的點餐" }));
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      selectedOptions: existingLine.selectedOptions,
+      quantity: 3,
+    });
   });
 
   it("traps focus, closes on Escape, and restores the item-card focus", async () => {
