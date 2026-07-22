@@ -65,6 +65,27 @@ export interface CorrectOpenMenuDependencies {
   broadcast?: (event: RoomCorrectionBroadcast) => Promise<void>;
 }
 
+export async function broadcastRoomCorrection(
+  event: RoomCorrectionBroadcast,
+): Promise<void> {
+  const supabase = createServiceRoleSupabaseClient();
+  const channel = supabase.channel(`room:${event.roomId}`, {
+    config: { private: true },
+  });
+
+  try {
+    const result = await channel.httpSend("room_changed", {
+      roomId: event.roomId,
+      version: event.version,
+      entity: event.entity,
+      action: event.action,
+    });
+    if (!result.success) throw new Error("realtime broadcast failed");
+  } finally {
+    await supabase.removeChannel(channel);
+  }
+}
+
 const impactLineSchema = z.object({
   lineId: z.string().uuid(),
   participantId: z.string().uuid(),

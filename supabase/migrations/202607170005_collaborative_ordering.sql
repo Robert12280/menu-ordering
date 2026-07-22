@@ -1960,7 +1960,10 @@ begin
       )
   ) as affected;
 
-  select coalesce(pg_catalog.array_agg(line_id order by line_id), '{}')
+  select coalesce(
+    pg_catalog.array_agg(distinct line_id order by line_id),
+    '{}'
+  )
   into confirmed_line_ids
   from pg_catalog.unnest(
     coalesce(p_confirm_affected_line_ids, '{}'::uuid[])

@@ -67,21 +67,29 @@ export function RoomNotices({
                     {twd(notice.unitPriceTwd)}
                   </p>
                 ) : notice.kind === "order_cancelled" ? (
-                  <p>已從點餐中取消</p>
+                  <p>
+                    {notice.previousUnitPriceTwd === undefined
+                      ? "已從點餐中取消"
+                      : `金額由 ${twd(notice.previousUnitPriceTwd)} 調整為已取消`}
+                  </p>
                 ) : (
                   <p>{notice.message}</p>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={pendingId === notice.id}
-                onClick={() => void markRead(notice.id)}
-                aria-label={`將${itemName}通知標為已讀`}
-              >
-                {pendingId === notice.id ? "處理中" : "標為已讀"}
-              </button>
-              {errorId === notice.id ? (
-                <p role="alert">無法標記通知，請重試</p>
+              {notice.affectedParticipantId === currentParticipantId ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={pendingId === notice.id}
+                    onClick={() => void markRead(notice.id)}
+                    aria-label={`將${itemName}通知標為已讀`}
+                  >
+                    {pendingId === notice.id ? "處理中" : "標為已讀"}
+                  </button>
+                  {errorId === notice.id ? (
+                    <p role="alert">無法標記通知，請重試</p>
+                  ) : null}
+                </>
               ) : null}
             </li>
           );

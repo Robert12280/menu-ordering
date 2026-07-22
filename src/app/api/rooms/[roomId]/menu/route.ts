@@ -7,6 +7,7 @@ import {
   saveMenuDraft,
 } from "@/features/menu/server/review";
 import {
+  broadcastRoomCorrection,
   correctOpenMenu,
   CorrectOpenMenuError,
 } from "@/features/menu/server/correct-open-menu";
@@ -274,11 +275,14 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   try {
     return NextResponse.json(
-      await correctOpenMenu({
-        roomId,
-        hostId: authorization.hostId,
-        ...parsed.data,
-      }),
+      await correctOpenMenu(
+        {
+          roomId,
+          hostId: authorization.hostId,
+          ...parsed.data,
+        },
+        { broadcast: broadcastRoomCorrection },
+      ),
     );
   } catch (error) {
     return errorResponse(error);

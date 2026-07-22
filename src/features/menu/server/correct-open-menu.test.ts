@@ -10,6 +10,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import {
+  broadcastRoomCorrection,
   CorrectOpenMenuError,
   correctOpenMenu,
 } from "./correct-open-menu";
@@ -49,12 +50,44 @@ function correctedResult(affectedLines: unknown[] = []) {
 describe("correctOpenMenu", () => {
   const rpc = vi.fn();
   const broadcast = vi.fn();
+  const httpSend = vi.fn();
+  const realtimeChannel = { httpSend };
+  const channel = vi.fn(() => realtimeChannel);
+  const removeChannel = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     rpc.mockResolvedValue({ data: correctedResult(), error: null });
     broadcast.mockResolvedValue(undefined);
-    createServiceRoleSupabaseClient.mockReturnValue({ rpc });
+    httpSend.mockResolvedValue({ success: true });
+    removeChannel.mockResolvedValue("ok");
+    createServiceRoleSupabaseClient.mockReturnValue({
+      rpc,
+      channel,
+      removeChannel,
+    });
+  });
+
+  it("sends only safe correction invalidation fields on the private room topic", async () => {
+    await expect(
+      broadcastRoomCorrection({
+        roomId: ROOM_ID,
+        version: 9,
+        entity: "menu",
+        action: "corrected",
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(channel).toHaveBeenCalledWith(`room:${ROOM_ID}`, {
+      config: { private: true },
+    });
+    expect(httpSend).toHaveBeenCalledWith("room_changed", {
+      roomId: ROOM_ID,
+      version: 9,
+      entity: "menu",
+      action: "corrected",
+    });
+    expect(removeChannel).toHaveBeenCalledWith(realtimeChannel);
   });
 
   it("applies label and category corrections through one transaction without impact notices", async () => {

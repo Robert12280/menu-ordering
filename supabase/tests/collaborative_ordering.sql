@@ -3243,6 +3243,7 @@ select set_config(
     current_setting('test.c7_delete_menu')::jsonb,
     array[
       '7c000000-0000-4000-8000-00000000007c'::uuid,
+      '7b000000-0000-4000-8000-00000000007b'::uuid,
       '7b000000-0000-4000-8000-00000000007b'::uuid
     ]
   )::text,
@@ -3251,7 +3252,7 @@ select set_config(
 select is(
   current_setting('test.c7_delete_result')::jsonb->>'outcome',
   'corrected',
-  'an exact destructive confirmation commits the deletion'
+  'an exact distinct destructive confirmation set commits the deletion'
 );
 select ok(
   not exists (

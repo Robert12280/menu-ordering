@@ -68,9 +68,39 @@ describe("RoomNotices", () => {
     expect(screen.getByText(/NT\$180/)).toBeVisible();
     expect(screen.getByText(/NT\$190/)).toBeVisible();
     expect(screen.getByText("紅茶")).toBeVisible();
-    expect(screen.getByText(/已從點餐中取消/)).toBeVisible();
+    expect(screen.getByText(/NT\$40/)).toBeVisible();
+    expect(screen.getByText(/調整為已取消/)).toBeVisible();
     expect(screen.queryByText("他人的餐點")).not.toBeInTheDocument();
     expect(screen.queryByText("已讀餐點")).not.toBeInTheDocument();
+  });
+
+  it("shows global notices without an unsupported mark-read action", async () => {
+    const user = userEvent.setup();
+    const onMarkRead = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RoomNotices
+        notices={[
+          {
+            id: "90000000-0000-4000-8000-000000000009",
+            kind: "order_cancelled",
+            message: "全體通知",
+            affectedParticipantId: null,
+            itemName: "共用餐點",
+            previousUnitPriceTwd: 60,
+            unitPriceTwd: null,
+            createdAt: "2026-07-21T04:00:00.000Z",
+            readAt: null,
+          },
+        ]}
+        currentParticipantId={PARTICIPANT_ID}
+        onMarkRead={onMarkRead}
+      />,
+    );
+
+    expect(screen.getByText("共用餐點")).toBeVisible();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(onMarkRead).not.toHaveBeenCalled();
   });
 
   it("marks one notice read and removes only its unread presentation", async () => {

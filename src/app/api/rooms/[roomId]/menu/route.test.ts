@@ -19,19 +19,21 @@ const {
   },
 }));
 
-const { correctOpenMenu, CorrectOpenMenuError } = vi.hoisted(() => ({
-  correctOpenMenu: vi.fn(),
-  CorrectOpenMenuError: class CorrectOpenMenuError extends Error {
-    readonly status: number;
-    constructor(
-      public readonly code: string,
-      public readonly impact?: unknown,
-    ) {
-      super(code);
-      this.status = code === "confirmation_required" ? 409 : 500;
-    }
-  },
-}));
+const { broadcastRoomCorrection, correctOpenMenu, CorrectOpenMenuError } =
+  vi.hoisted(() => ({
+    broadcastRoomCorrection: vi.fn(),
+    correctOpenMenu: vi.fn(),
+    CorrectOpenMenuError: class CorrectOpenMenuError extends Error {
+      readonly status: number;
+      constructor(
+        public readonly code: string,
+        public readonly impact?: unknown,
+      ) {
+        super(code);
+        this.status = code === "confirmation_required" ? 409 : 500;
+      }
+    },
+  }));
 
 vi.mock("@/features/menu/server/review", () => ({
   authorizeMenuHost,
@@ -40,6 +42,7 @@ vi.mock("@/features/menu/server/review", () => ({
   MenuReviewError,
 }));
 vi.mock("@/features/menu/server/correct-open-menu", () => ({
+  broadcastRoomCorrection,
   correctOpenMenu,
   CorrectOpenMenuError,
 }));
@@ -153,11 +156,14 @@ describe("/api/rooms/:roomId/menu", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(result);
-    expect(correctOpenMenu).toHaveBeenCalledWith({
-      roomId: ROOM_ID,
-      hostId: authorization.hostId,
-      ...body,
-    });
+    expect(correctOpenMenu).toHaveBeenCalledWith(
+      {
+        roomId: ROOM_ID,
+        hostId: authorization.hostId,
+        ...body,
+      },
+      { broadcast: broadcastRoomCorrection },
+    );
   });
 
   it("returns a 409 with fresh impact when destructive confirmation mismatches", async () => {
