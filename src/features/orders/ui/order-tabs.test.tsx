@@ -154,6 +154,27 @@ describe("OrderTabs", () => {
     expect(screen.queryByRole("button", { name: "結束點餐" })).not.toBeInTheDocument();
   });
 
+  it("requires the host to confirm before locking the current snapshot", async () => {
+    const user = userEvent.setup();
+    const lockRoom = vi.fn().mockResolvedValue(undefined);
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot(HOST_ID)}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        lockRoom={lockRoom}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "結束點餐" }));
+    expect(lockRoom).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "確認結束點餐" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "確認結束" }));
+    expect(lockRoom).toHaveBeenCalledOnce();
+    expect(lockRoom).toHaveBeenCalledWith(5);
+  });
+
   it("uses roving tab focus and supports all ARIA tab navigation keys", async () => {
     const user = userEvent.setup();
     render(<OrderTabs initialSnapshot={snapshot()} saveLine={vi.fn()} removeLine={vi.fn()} />);

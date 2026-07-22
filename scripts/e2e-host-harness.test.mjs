@@ -14,6 +14,7 @@ import {
   createHostPlaywrightEnvironment,
   createWorkerSecret,
   parseSupabaseStatusEnv,
+  resolvePlaywrightArgs,
   resolveCapturedCommand,
   terminateProcessGroup,
   waitForRpcSchema,
@@ -22,6 +23,22 @@ import {
 } from "./e2e-host-harness.mjs";
 
 describe("host E2E harness", () => {
+  it("passes explicit Playwright arguments through and keeps the host default", () => {
+    expect(
+      resolvePlaywrightArgs([
+        "tests/e2e/collaborative-ordering.spec.ts",
+        "--project=mobile-chrome",
+      ]),
+    ).toEqual([
+      "tests/e2e/collaborative-ordering.spec.ts",
+      "--project=mobile-chrome",
+    ]);
+    expect(resolvePlaywrightArgs([])).toEqual([
+      "tests/e2e/menu-digitization.spec.ts",
+      "--project=mobile-chrome",
+    ]);
+  });
+
   it("parses local keys from npm-wrapped Supabase env output", () => {
     expect(
       parseSupabaseStatusEnv(`

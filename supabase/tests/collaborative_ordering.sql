@@ -1898,16 +1898,39 @@ select set_config(
 select ok(
   current_setting('test.lock_room_result')::jsonb
     @> pg_catalog.jsonb_build_object(
-      'roomId', current_setting('test.join_room_id')::uuid,
-      'status', 'locked',
-      'version', 2
+      'schemaVersion', 1,
+      'room', pg_catalog.jsonb_build_object(
+        'id', current_setting('test.join_room_id')::uuid,
+        'status', 'locked',
+        'version', 2
+      ),
+      'currentParticipantId',
+        (
+          select id
+          from public.participants
+          where room_id = current_setting('test.join_room_id')::uuid
+            and role = 'host'
+        )
     )
+  and pg_catalog.jsonb_array_length(
+    current_setting('test.lock_room_result')::jsonb->'orderLines'
+  ) = 2
   and (
-    select status = 'locked' and version = 2 and locked_at is not null
+    current_setting('test.lock_room_result')::jsonb
+      #>> '{room,expiresAt}'
+  )::timestamptz = (
+    current_setting('test.lock_room_result')::jsonb
+      #>> '{room,lockedAt}'
+  )::timestamptz + interval '24 hours'
+  and (
+    select status = 'locked'
+      and version = 2
+      and locked_at is not null
+      and expires_at = locked_at + interval '24 hours'
     from public.rooms
     where id = current_setting('test.join_room_id')::uuid
   ),
-  'the host atomically locks an open room and increments its version once'
+  'the host atomically locks and returns the final pre-lock orders with a 24-hour expiry'
 );
 
 select set_config(

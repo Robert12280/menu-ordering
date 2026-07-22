@@ -105,6 +105,12 @@ const roomSnapshotRpcSchema = z.object({
   ),
 });
 
+export interface RoomSnapshotDocument {
+  snapshot: RoomSnapshot;
+  lockedAt: string | null;
+  expiresAt: string;
+}
+
 export type RoomSnapshotErrorCode =
   | "unauthorized"
   | "forbidden"
@@ -165,13 +171,19 @@ export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
   }
   if (rpcResult.error) throw mapRpcError(rpcResult.error);
 
-  const parsed = roomSnapshotRpcSchema.safeParse(rpcResult.data);
-  if (!parsed.success) throw new RoomSnapshotError("invalid_snapshot");
-  if (parsed.data.room.status === "expired") {
+  const document = parseRoomSnapshotDocument(rpcResult.data);
+  if (document.snapshot.status === "expired") {
     throw new RoomSnapshotError("expired");
   }
 
-  return {
+  return document.snapshot;
+}
+
+export function parseRoomSnapshotDocument(data: unknown): RoomSnapshotDocument {
+  const parsed = roomSnapshotRpcSchema.safeParse(data);
+  if (!parsed.success) throw new RoomSnapshotError("invalid_snapshot");
+
+  const snapshot: RoomSnapshot = {
     schemaVersion: parsed.data.menu.schemaVersion,
     roomId: parsed.data.room.id,
     version: parsed.data.room.version,
@@ -226,6 +238,12 @@ export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
       createdAt: notice.createdAt,
       readAt: notice.readAt,
     })),
+  };
+
+  return {
+    snapshot,
+    lockedAt: parsed.data.room.lockedAt,
+    expiresAt: parsed.data.room.expiresAt,
   };
 }
 

@@ -36,6 +36,7 @@ interface OrderTabsProps {
   initialSnapshot: RoomSnapshot;
   saveLine: (input: OrderLineInput) => Promise<OrderLineView>;
   removeLine: (input: RemoveLineInput) => Promise<unknown>;
+  lockRoom?: (expectedVersion: number) => Promise<void>;
   markNoticeRead?: (noticeId: string) => Promise<unknown>;
   enableRealtime?: boolean;
 }
@@ -64,6 +65,7 @@ export function OrderTabs({
   initialSnapshot,
   saveLine,
   removeLine,
+  lockRoom,
   markNoticeRead,
   enableRealtime = false,
 }: OrderTabsProps) {
@@ -72,6 +74,9 @@ export function OrderTabs({
   const [customizer, setCustomizer] = useState<CustomizerTarget | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockDialogOpen, setLockDialogOpen] = useState(false);
+  const [lockPending, setLockPending] = useState(false);
+  const [lockError, setLockError] = useState<string | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const [syncStatus, setSyncStatus] = useState<RoomSyncStatus | null>(
     enableRealtime ? "syncing" : null,
@@ -109,6 +114,20 @@ export function OrderTabs({
   const myQuantity = myLines.reduce((total, line) => total + line.quantity, 0);
   const myAmount = myLines.reduce((total, line) => total + lineTotal(line), 0);
   const readOnly = snapshot.status !== "open" || syncStatus === "locked";
+
+  async function confirmLock() {
+    if (!lockRoom || lockPending || readOnly) return;
+    setLockPending(true);
+    setLockError(null);
+    try {
+      await lockRoom(snapshot.version);
+      setLockDialogOpen(false);
+    } catch {
+      setLockError("無法結束點餐，請重新整理後再試");
+    } finally {
+      setLockPending(false);
+    }
+  }
 
   const markChanged = useCallback((lineId: string) => {
     setHighlighted((current) => new Set(current).add(lineId));
@@ -367,7 +386,16 @@ export function OrderTabs({
           <p>{snapshot.members.length} 位成員</p>
         </div>
         {currentMember?.role === "host" && !readOnly ? (
-          <button type="button" className="secondary-action">結束點餐</button>
+          <button
+            type="button"
+            className="secondary-action"
+            onClick={() => {
+              setLockError(null);
+              setLockDialogOpen(true);
+            }}
+          >
+            結束點餐
+          </button>
         ) : null}
       </header>
 
@@ -468,6 +496,39 @@ export function OrderTabs({
           onSubmit={(selection) => persistLine(customizer.item, customizer.line, selection)}
           onRemove={customizer.line ? () => removeExisting(customizer.line!) : undefined}
         />
+      ) : null}
+
+      {lockDialogOpen ? (
+        <div className="lock-dialog-backdrop">
+          <section
+            className="lock-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lock-dialog-title"
+          >
+            <h2 id="lock-dialog-title">確認結束點餐</h2>
+            <p>結束後所有人的餐點都會鎖定，無法再新增或修改。</p>
+            {lockError ? <p role="alert">{lockError}</p> : null}
+            <div>
+              <button
+                type="button"
+                className="secondary-action"
+                disabled={lockPending}
+                onClick={() => setLockDialogOpen(false)}
+              >
+                返回檢查
+              </button>
+              <button
+                type="button"
+                className="danger-action"
+                disabled={lockPending || !lockRoom}
+                onClick={() => void confirmLock()}
+              >
+                {lockPending ? "結束中…" : "確認結束"}
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </div>
   );

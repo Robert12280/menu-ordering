@@ -1706,15 +1706,17 @@ begin
   set status = 'locked',
       version = version + 1,
       locked_at = now(),
+      expires_at = now() + interval '24 hours',
       last_activity_at = now()
   where id = p_room_id
   returning * into target_room;
 
-  return pg_catalog.jsonb_build_object(
+  return public.room_snapshot(p_room_id) || pg_catalog.jsonb_build_object(
     'roomId', target_room.id,
     'status', target_room.status,
     'version', target_room.version,
-    'lockedAt', target_room.locked_at
+    'lockedAt', target_room.locked_at,
+    'expiresAt', target_room.expires_at
   );
 end;
 $$;
@@ -1722,7 +1724,7 @@ $$;
 create function public.room_snapshot(p_room_id uuid)
 returns jsonb
 language plpgsql
-stable
+volatile
 security definer
 set search_path = ''
 as $$

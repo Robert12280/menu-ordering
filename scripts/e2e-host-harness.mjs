@@ -61,6 +61,12 @@ export function parseSupabaseStatusEnv(output) {
   );
 }
 
+export function resolvePlaywrightArgs(args) {
+  return args.length > 0
+    ? args
+    : ["tests/e2e/menu-digitization.spec.ts", "--project=mobile-chrome"];
+}
+
 export function assertLocalSupabaseUrl(value) {
   let parsed;
   try {
@@ -262,6 +268,7 @@ async function main() {
   let functions;
   let temporaryDirectory;
   let cleanupPromise;
+  const playwrightArgs = resolvePlaywrightArgs(process.argv.slice(2));
 
   const cleanup = () => {
     cleanupPromise ??= (async () => {
@@ -313,8 +320,7 @@ async function main() {
         "run",
         "test:e2e",
         "--",
-        "tests/e2e/menu-digitization.spec.ts",
-        "--project=mobile-chrome",
+        ...playwrightArgs,
       ],
       {
         env: createHostPlaywrightEnvironment({
