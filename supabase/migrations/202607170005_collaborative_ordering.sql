@@ -337,6 +337,27 @@ as $$
     and participants.user_id = (select auth.uid());
 $$;
 
+create function public.is_realtime_topic_member(p_topic text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if p_topic !~ '^room:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(:participant:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$' then
+    return false;
+  end if;
+
+  return exists (
+    select 1
+    from public.participants
+    where participants.room_id = pg_catalog.split_part(p_topic, ':', 2)::uuid
+      and participants.user_id = (select auth.uid())
+  );
+end;
+$$;
+
 create or replace function public.create_room()
 returns uuid
 language plpgsql
@@ -396,7 +417,12 @@ create function public.join_room(
   p_nickname_key text,
   p_room_code text
 )
-returns table (room_id uuid, participant_id uuid)
+returns table (
+  room_id uuid,
+  participant_id uuid,
+  member_joined boolean,
+  room_version bigint
+)
 language plpgsql
 security definer
 set search_path = ''
@@ -409,6 +435,7 @@ declare
   supplied_nickname_key text;
   normalized_code text;
   existing_participant_id uuid;
+  joined_room_version bigint;
   raw_nickname_utf16_units integer;
   raw_nickname_key_utf16_units integer;
 begin
@@ -512,7 +539,11 @@ begin
     and participants.user_id = caller_id;
 
   if found then
-    return query select target_room.id, existing_participant_id;
+    return query select
+      target_room.id,
+      existing_participant_id,
+      false,
+      target_room.version;
     return;
   end if;
 
@@ -540,7 +571,18 @@ begin
       raise exception using errcode = 'P1001', message = 'nickname taken';
   end;
 
-  return query select target_room.id, existing_participant_id;
+  update public.rooms
+  set version = version + 1,
+      last_activity_at = now(),
+      updated_at = now()
+  where id = target_room.id
+  returning version into joined_room_version;
+
+  return query select
+    target_room.id,
+    existing_participant_id,
+    true,
+    joined_room_version;
 end;
 $$;
 
@@ -2406,6 +2448,8 @@ grant select on public.room_notices to authenticated;
 revoke all on function public.is_room_member(uuid) from public, anon;
 revoke all on function public.is_room_host(uuid) from public, anon;
 revoke all on function public.current_participant_id(uuid) from public, anon;
+revoke all on function public.is_realtime_topic_member(text)
+from public, anon;
 revoke all on function public.join_room(text, text, text, text)
 from public, anon, authenticated, service_role;
 revoke all on function public.room_snapshot(uuid) from public, anon;
@@ -2425,6 +2469,8 @@ from public, anon;
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_room_host(uuid) to authenticated;
 grant execute on function public.current_participant_id(uuid) to authenticated;
+grant execute on function public.is_realtime_topic_member(text)
+to authenticated;
 grant execute on function public.join_room(text, text, text, text)
 to authenticated;
 grant execute on function public.room_snapshot(uuid) to authenticated;
@@ -2450,15 +2496,14 @@ on realtime.messages
 for select
 to authenticated
 using (
-  realtime.messages.extension in ('broadcast', 'presence')
-  and case
-    when (select realtime.topic())
-      ~ '^room:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-    then public.is_room_member(
-      pg_catalog.substr((select realtime.topic()), 6)::uuid
+  (
+    realtime.messages.extension = 'broadcast'
+    or (
+      realtime.messages.extension = 'presence'
+      and (select realtime.topic())
+        ~ '^room:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:participant:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
     )
-    else false
-  end
+  ) and public.is_realtime_topic_member((select realtime.topic()))
 );
 
 drop policy if exists "room members send collaboration events"
@@ -2468,13 +2513,13 @@ on realtime.messages
 for insert
 to authenticated
 with check (
-  realtime.messages.extension in ('broadcast', 'presence')
+  realtime.messages.extension = 'presence'
   and case
     when (select realtime.topic())
-      ~ '^room:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-    then public.is_room_member(
-      pg_catalog.substr((select realtime.topic()), 6)::uuid
-    )
+      ~ '^room:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:participant:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    then public.current_participant_id(
+      pg_catalog.split_part((select realtime.topic()), ':', 2)::uuid
+    ) = pg_catalog.split_part((select realtime.topic()), ':', 4)::uuid
     else false
   end
 );

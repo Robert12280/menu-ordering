@@ -190,14 +190,18 @@ test("four participants receive live orders, menu correction, and lock before re
     const roomId = created.body.roomId as string;
     const code = await seedPublishedMenu(roomId);
 
-    const [alice, bob, carol] = await Promise.all([
-      joinGuest(guestContexts[0]!, roomId, code, "小美"),
-      joinGuest(guestContexts[1]!, roomId, code, "阿明"),
-      joinGuest(guestContexts[2]!, roomId, code, "佳佳"),
-    ]);
     await host.goto(`/rooms/${roomId}`);
     await expect(host.getByText("Host（你）")).toBeVisible();
     await expect(host.getByText("同步中", { exact: true })).toHaveCount(0);
+
+    const alice = await joinGuest(guestContexts[0]!, roomId, code, "小美");
+    await expect(host.getByRole("list", { name: "房間成員" }).getByText("小美")).toBeVisible();
+    await expect(host.getByText("2 位成員", { exact: true })).toBeVisible();
+
+    const [bob, carol] = await Promise.all([
+      joinGuest(guestContexts[1]!, roomId, code, "阿明"),
+      joinGuest(guestContexts[2]!, roomId, code, "佳佳"),
+    ]);
 
     await addOrder(host, "大杯", 1);
     await addOrder(alice, "大杯", 2);

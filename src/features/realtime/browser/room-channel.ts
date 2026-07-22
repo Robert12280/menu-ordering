@@ -20,7 +20,9 @@ interface RoomChannelLike {
 export interface RoomRealtimeClient {
   channel(
     topic: string,
-    options: { config: { private: true; presence: { key: string } } },
+    options: {
+      config: { private: true; presence?: { key: string } };
+    },
   ): RoomChannelLike;
   removeChannel(channel: RoomChannelLike): Promise<unknown>;
 }
@@ -81,7 +83,15 @@ export async function connectRoomChannel({
   let active = true;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let currentVersion = -1;
-  const connection: { channel?: RoomChannelLike } = {};
+  const presenceChannels = new Map<string, RoomChannelLike>();
+  const onlineParticipantIds = new Set<string>();
+  let knownParticipantIds = new Set([participantId]);
+  const realtime: {
+    broadcastChannel?: RoomChannelLike;
+    roomReady: boolean;
+    settlePresence?: () => Promise<void>;
+    syncPresenceChannels?: (participantIds: Set<string>) => void;
+  } = { roomReady: false };
   let operationTail = Promise.resolve();
   let recoveryInFlight: Promise<boolean> | undefined;
   let refreshInFlight: Promise<void> | undefined;
@@ -97,10 +107,16 @@ export async function connectRoomChannel({
     active = false;
     signal?.removeEventListener("abort", abort);
     if (refreshTimer) clearTimeout(refreshTimer);
-    const connectedChannel = connection.channel;
-    if (!connectedChannel) return;
-    await connectedChannel.untrack().catch(() => undefined);
-    await client.removeChannel(connectedChannel).catch(() => undefined);
+    const ownPresenceChannel = presenceChannels.get(participantId);
+    if (ownPresenceChannel) {
+      await ownPresenceChannel.untrack().catch(() => undefined);
+    }
+    const channels = [realtime.broadcastChannel, ...presenceChannels.values()].filter(
+      (channel): channel is RoomChannelLike => channel !== undefined,
+    );
+    await Promise.all(
+      channels.map((channel) => client.removeChannel(channel).catch(() => undefined)),
+    );
   };
 
   const abort = () => {
@@ -123,7 +139,10 @@ export async function connectRoomChannel({
     if (!isActive()) return null;
     if (nextSnapshot.version >= currentVersion) {
       currentVersion = nextSnapshot.version;
+      knownParticipantIds = new Set(nextSnapshot.members.map((member) => member.id));
+      knownParticipantIds.add(participantId);
       onSnapshot(nextSnapshot);
+      realtime.syncPresenceChannels?.(knownParticipantIds);
     }
     return nextSnapshot;
   };
@@ -196,33 +215,69 @@ export async function connectRoomChannel({
   }
   if (!recovered || !isActive()) return disconnect;
 
-  const connectedChannel = client.channel(`room:${roomId}`, {
-    config: { private: true, presence: { key: participantId } },
-  });
-  connection.channel = connectedChannel;
-
-  const publishPresence = () => {
+  const publishPresence = (
+    presenceParticipantId: string,
+    channel: RoomChannelLike,
+  ) => {
     if (!isActive()) return;
-    const participantIds = Object.entries(connectedChannel.presenceState())
-      .filter(([, presences]) => presences.length > 0)
-      .map(([key]) => key);
-    onPresence?.(participantIds);
+    const online = Object.values(channel.presenceState())
+      .some((presences) => presences.length > 0);
+    if (online) onlineParticipantIds.add(presenceParticipantId);
+    else onlineParticipantIds.delete(presenceParticipantId);
+    onPresence?.(
+      [...onlineParticipantIds].filter((id) => knownParticipantIds.has(id)),
+    );
   };
+
+  realtime.syncPresenceChannels = (participantIds) => {
+    for (const presenceParticipantId of participantIds) {
+      if (presenceChannels.has(presenceParticipantId)) continue;
+      const channel = client.channel(
+        `room:${roomId}:participant:${presenceParticipantId}`,
+        { config: { private: true, presence: { key: participantId } } },
+      );
+      presenceChannels.set(presenceParticipantId, channel);
+      const publish = () => publishPresence(presenceParticipantId, channel);
+      channel
+        .on("presence", { event: "sync" }, publish)
+        .on("presence", { event: "join" }, publish)
+        .on("presence", { event: "leave" }, publish)
+        .subscribe((status) => {
+          if (!isActive() || presenceParticipantId !== participantId) return;
+          if (status === "SUBSCRIBED") {
+            if (realtime.roomReady) void realtime.settlePresence?.();
+            return;
+          }
+          if (
+            status === "CHANNEL_ERROR" ||
+            status === "TIMED_OUT" ||
+            status === "CLOSED"
+          ) {
+            onStatus?.("offline");
+          }
+        });
+    }
+  };
+  realtime.syncPresenceChannels(knownParticipantIds);
 
   const settleSubscription = async () => {
     if (!isActive()) return;
     try {
-      await connectedChannel.track({ participantId });
+      const ownPresenceChannel = presenceChannels.get(participantId);
+      if (!ownPresenceChannel) throw new Error("presence channel unavailable");
+      await ownPresenceChannel.track({ participantId });
       if (isActive()) onStatus?.("online");
     } catch {
       if (isActive()) onStatus?.("offline");
     }
   };
+  realtime.settlePresence = settleSubscription;
 
   const recoverAndSettle = () => {
     if (reconnectInFlight) return reconnectInFlight;
     const pending = (async () => {
       const ready = await runRecovery();
+      realtime.roomReady = ready;
       if (ready) await settleSubscription();
     })().catch(() => {
       if (isActive()) onStatus?.("offline");
@@ -242,9 +297,11 @@ export async function connectRoomChannel({
         const latest = await loadAndApplySnapshot();
         if (!latest || !isActive()) return;
         if (latest.status !== "open") {
+          realtime.roomReady = false;
           onStatus?.("locked");
           return;
         }
+        realtime.roomReady = true;
         await settleSubscription();
       } catch {
         if (isActive()) onStatus?.("offline");
@@ -259,7 +316,10 @@ export async function connectRoomChannel({
     return pending;
   };
 
-  connectedChannel
+  realtime.broadcastChannel = client.channel(`room:${roomId}`, {
+    config: { private: true },
+  });
+  realtime.broadcastChannel
     .on("broadcast", { event: "room_changed" }, (value) => {
       const envelope = readBroadcastEnvelope(value);
       if (
@@ -276,9 +336,6 @@ export async function connectRoomChannel({
         void runRefresh();
       }, debounceMs);
     })
-    .on("presence", { event: "sync" }, publishPresence)
-    .on("presence", { event: "join" }, publishPresence)
-    .on("presence", { event: "leave" }, publishPresence)
     .subscribe((status) => {
       if (!isActive()) return;
       if (status === "SUBSCRIBED") {
@@ -295,6 +352,7 @@ export async function connectRoomChannel({
         status === "TIMED_OUT" ||
         status === "CLOSED"
       ) {
+        realtime.roomReady = false;
         onStatus?.("offline");
       }
     });

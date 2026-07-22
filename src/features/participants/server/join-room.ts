@@ -2,6 +2,10 @@ import {
   NicknameValidationError,
   normalizeNickname,
 } from "../domain/nickname";
+import {
+  broadcastRoomChange,
+  type RoomChangeBroadcaster,
+} from "@/features/realtime/server/broadcast-room-change";
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
 
 const ROOM_CODE_PATTERN = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u;
@@ -49,6 +53,8 @@ interface JoinRoomRpcArguments {
 interface JoinRoomRpcRow {
   room_id: string;
   participant_id: string;
+  member_joined: boolean;
+  room_version: number;
 }
 
 interface JoinRoomRpcError {
@@ -125,6 +131,7 @@ export async function joinRoom(
   input: JoinRoomInput,
   dependencies: {
     client?: JoinRoomClient;
+    broadcast?: RoomChangeBroadcaster;
   } = {},
 ): Promise<JoinedRoom> {
   const credential = normalizedCredential(input);
@@ -177,9 +184,21 @@ export async function joinRoom(
   if (
     !row ||
     !UUID_PATTERN.test(row.room_id) ||
-    !UUID_PATTERN.test(row.participant_id)
+    !UUID_PATTERN.test(row.participant_id) ||
+    typeof row.member_joined !== "boolean" ||
+    !Number.isSafeInteger(row.room_version) ||
+    row.room_version < 1
   ) {
     throw new JoinRoomError("join_failed");
+  }
+
+  if (row.member_joined) {
+    await (dependencies.broadcast ?? broadcastRoomChange)({
+      roomId: row.room_id,
+      version: row.room_version,
+      entity: "member",
+      action: "joined",
+    }).catch(() => undefined);
   }
 
   return { roomId: row.room_id, participantId: row.participant_id };

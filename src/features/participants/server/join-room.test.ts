@@ -14,7 +14,12 @@ const INVITE_TOKEN = "0123456789abcdef0123456789abcdef";
 
 function clientFixture({
   currentUser = { id: "user-id" },
-  rpcData = [{ room_id: ROOM_ID, participant_id: PARTICIPANT_ID }],
+  rpcData = [{
+    room_id: ROOM_ID,
+    participant_id: PARTICIPANT_ID,
+    member_joined: false,
+    room_version: 7,
+  }],
   rpcError = null,
   signInError = null,
   signedInUser = { id: "anonymous-id" },
@@ -45,6 +50,7 @@ describe("joinRoom", () => {
 
   it("restores an existing identity with one normalized short-code RPC", async () => {
     const { client, rpc, signInAnonymously } = clientFixture();
+    const broadcast = vi.fn();
 
     await expect(
       joinRoom(
@@ -53,7 +59,7 @@ describe("joinRoom", () => {
           roomCode: " 2ab3cd ",
           p_user_id: "attacker-controlled-id",
         } as never,
-        { client },
+        { client, broadcast },
       ),
     ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
     expect(signInAnonymously).not.toHaveBeenCalled();
@@ -64,6 +70,66 @@ describe("joinRoom", () => {
       p_nickname_key: "amy",
       p_room_code: "2AB3CD",
     });
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it("broadcasts a committed first join with the returned room version", async () => {
+    const { client, rpc } = clientFixture({
+      rpcData: [{
+        room_id: ROOM_ID,
+        participant_id: PARTICIPANT_ID,
+        member_joined: true,
+        room_version: 8,
+      }],
+    });
+    const broadcast = vi.fn().mockResolvedValue(undefined);
+
+    await expect(
+      joinRoom({ nickname: "小美", roomCode: "2AB3CD" }, { client, broadcast }),
+    ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
+
+    expect(rpc.mock.invocationCallOrder[0]).toBeLessThan(
+      broadcast.mock.invocationCallOrder[0],
+    );
+    expect(broadcast).toHaveBeenCalledWith({
+      roomId: ROOM_ID,
+      version: 8,
+      entity: "member",
+      action: "joined",
+    });
+  });
+
+  it("keeps a committed first join successful when its broadcast fails", async () => {
+    const { client } = clientFixture({
+      rpcData: [{
+        room_id: ROOM_ID,
+        participant_id: PARTICIPANT_ID,
+        member_joined: true,
+        room_version: 8,
+      }],
+    });
+
+    await expect(
+      joinRoom(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { client, broadcast: vi.fn().mockRejectedValue(new Error("offline")) },
+      ),
+    ).resolves.toEqual({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
+  });
+
+  it.each([
+    [{ room_id: ROOM_ID, participant_id: PARTICIPANT_ID }],
+    [{ room_id: ROOM_ID, participant_id: PARTICIPANT_ID, member_joined: "yes", room_version: 8 }],
+    [{ room_id: ROOM_ID, participant_id: PARTICIPANT_ID, member_joined: true, room_version: 8.5 }],
+    [{ room_id: ROOM_ID, participant_id: PARTICIPANT_ID, member_joined: true, room_version: -1 }],
+  ])("rejects malformed join metadata without broadcasting", async (rpcData) => {
+    const { client } = clientFixture({ rpcData });
+    const broadcast = vi.fn();
+
+    await expect(
+      joinRoom({ nickname: "小美", roomCode: "2AB3CD" }, { client, broadcast }),
+    ).rejects.toEqual(new JoinRoomError("join_failed"));
+    expect(broadcast).not.toHaveBeenCalled();
   });
 
   it("signs in anonymously once before joining when identity is absent", async () => {

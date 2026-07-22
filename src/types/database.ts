@@ -784,6 +784,10 @@ export type Database = {
         Args: { p_room_id: string }
         Returns: Json
       }
+      is_realtime_topic_member: {
+        Args: { p_topic: string }
+        Returns: boolean
+      }
       is_room_host: { Args: { p_room_id: string }; Returns: boolean }
       is_room_member: { Args: { p_room_id: string }; Returns: boolean }
       join_room: {
@@ -794,8 +798,10 @@ export type Database = {
           p_room_code: string
         }
         Returns: {
+          member_joined: boolean
           participant_id: string
           room_id: string
+          room_version: number
         }[]
       }
       list_recognition_pages: {

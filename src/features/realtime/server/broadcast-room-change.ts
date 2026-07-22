@@ -3,8 +3,8 @@ import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
 export interface RoomChangeBroadcast {
   roomId: string;
   version: number;
-  entity: "menu" | "order" | "room";
-  action: "corrected" | "upserted" | "deleted" | "locked";
+  entity: "member" | "menu" | "order" | "room";
+  action: "joined" | "corrected" | "upserted" | "deleted" | "locked";
 }
 
 export type RoomChangeBroadcaster = (

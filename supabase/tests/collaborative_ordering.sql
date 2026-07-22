@@ -1,6 +1,6 @@
 begin;
 
-select plan(169);
+select plan(173);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -19,8 +19,8 @@ select ok(
 select ok(
   pg_catalog.pg_get_function_result(
     'public.join_room(text,text,text,text)'::regprocedure
-  ) = 'TABLE(room_id uuid, participant_id uuid)',
-  'join returns only the room and participant identifiers'
+  ) = 'TABLE(room_id uuid, participant_id uuid, member_joined boolean, room_version bigint)',
+  'join returns commit metadata needed for first-member invalidation'
 );
 select has_function(
   'public', 'room_snapshot', array['uuid'],
@@ -60,6 +60,10 @@ select has_function(
 select has_function(
   'public', 'current_participant_id', array['uuid'],
   'current participant helper exists'
+);
+select has_function(
+  'public', 'is_realtime_topic_member', array['text'],
+  'strict Realtime topic membership helper exists'
 );
 select has_function(
   'private', 'normalize_room_nickname', array['text'],
@@ -335,13 +339,14 @@ select ok(
       and bool_and(cmd = 'INSERT')
       and bool_and(roles = array['authenticated'::name])
       and bool_and(with_check like '%room:%')
-      and bool_and(with_check like '%broadcast%presence%')
+      and bool_and(with_check like '%presence%')
+      and bool_and(with_check not like '%broadcast%')
     from pg_catalog.pg_policies
     where schemaname = 'realtime'
       and tablename = 'messages'
       and policyname = 'room members send collaboration events'
   ),
-  'Realtime INSERT authorization is member-scoped to strict private topics'
+  'Realtime INSERT authorization only permits a participant own Presence topic'
 );
 
 select ok(
@@ -490,7 +495,12 @@ create function pg_temp.join_room_as(
   p_nickname_key text,
   p_room_code text
 )
-returns table (room_id uuid, participant_id uuid)
+returns table (
+  room_id uuid,
+  participant_id uuid,
+  member_joined boolean,
+  room_version bigint
+)
 language plpgsql
 set search_path = ''
 as $$
@@ -792,17 +802,22 @@ select set_config(
 
 set local role authenticated;
 select set_config(
-  'test.guest_a_participant_id',
+  'test.guest_a_join_result',
   (
-    select participant_id::text
+    select pg_catalog.to_jsonb(join_result)::text
     from pg_temp.join_room_as(
       'c2000000-0000-4000-8000-000000000002',
       'join-token-secret',
       ' Alice ',
       'alice',
       null
-    )
+    ) as join_result
   ),
+  true
+);
+select set_config(
+  'test.guest_a_participant_id',
+  current_setting('test.guest_a_join_result')::jsonb ->> 'participant_id',
   true
 );
 reset role;
@@ -819,6 +834,16 @@ select ok(
   ),
   'join by raw invite token stores only the canonical participant'
 );
+select ok(
+  (current_setting('test.guest_a_join_result')::jsonb ->> 'member_joined')::boolean
+  and (current_setting('test.guest_a_join_result')::jsonb ->> 'room_version')::bigint = 2
+  and (
+    select version = 2
+    from public.rooms
+    where id = current_setting('test.join_room_id')::uuid
+  ),
+  'a first join atomically increments and returns the room version'
+);
 
 select ok(
   (
@@ -833,7 +858,7 @@ select ok(
 set local role authenticated;
 select results_eq(
   $$
-    select room_id, participant_id
+    select room_id, participant_id, member_joined, room_version
     from pg_temp.join_room_as(
       'c2000000-0000-4000-8000-000000000002',
       'join-token-secret',
@@ -843,14 +868,23 @@ select results_eq(
     )
   $$,
   format(
-    $$ values (%L::uuid, %L::uuid) $$,
+    $$ values (%L::uuid, %L::uuid, false, 2::bigint) $$,
     current_setting('test.join_room_id'),
     current_setting('test.guest_a_participant_id')
   ),
   'same room and user restores the existing participant without a new slot'
 );
-
 reset role;
+select is(
+  (
+    select version
+    from public.rooms
+    where id = current_setting('test.join_room_id')::uuid
+  ),
+  2::bigint,
+  'restoring an existing participant does not increment room version'
+);
+
 update public.rooms
 set status = 'locked'
 where id = current_setting('test.join_room_id')::uuid;
@@ -1816,7 +1850,7 @@ select ok(
     'room', pg_catalog.jsonb_build_object(
       'id', current_setting('test.join_room_id')::uuid,
       'status', 'open',
-      'version', 4,
+      'version', 6,
       'menuVersion', 1
     ),
     'currentParticipantId',
@@ -1927,7 +1961,7 @@ select set_config(
 );
 select throws_ok(
   format(
-    'select public.lock_room(%L::uuid, 3)',
+    'select public.lock_room(%L::uuid, 5)',
     current_setting('test.join_room_id')
   ),
   'P2003',
@@ -1938,7 +1972,7 @@ select set_config(
   'test.lock_room_result',
   public.lock_room(
     current_setting('test.join_room_id')::uuid,
-    4
+    6
   )::text,
   true
 );
@@ -1949,7 +1983,7 @@ select ok(
       'room', pg_catalog.jsonb_build_object(
         'id', current_setting('test.join_room_id')::uuid,
         'status', 'locked',
-        'version', 5
+        'version', 7
       ),
       'currentParticipantId',
         (
@@ -1971,7 +2005,7 @@ select ok(
   )::timestamptz + interval '24 hours'
   and (
     select status = 'locked'
-      and version = 5
+      and version = 7
       and locked_at is not null
       and expires_at = locked_at + interval '24 hours'
     from public.rooms
@@ -2278,10 +2312,34 @@ begin
   select count(event)
   into visible_count
   from realtime.messages
-  where event in ('c2-broadcast', 'c2-presence');
+  where topic = p_topic
+    and event in (
+      'c2-broadcast', 'c2-participant-broadcast', 'c2-presence'
+    );
   return visible_count;
 end;
 $$;
+
+insert into realtime.messages (
+  topic, extension, payload, event, private
+) values (
+  'room:' || current_setting('test.join_room_id'),
+  'broadcast',
+  '{}'::jsonb,
+  'c2-broadcast',
+  true
+);
+
+insert into realtime.messages (
+  topic, extension, payload, event, private
+) values (
+  'room:' || current_setting('test.join_room_id')
+    || ':participant:' || current_setting('test.guest_a_participant_id'),
+  'broadcast',
+  '{}'::jsonb,
+  'c2-participant-broadcast',
+  true
+);
 
 set local role authenticated;
 select set_config(
@@ -2294,7 +2352,7 @@ select set_config(
   'room:' || current_setting('test.join_room_id'),
   true
 );
-select lives_ok(
+select throws_ok(
   format(
     $$
       insert into realtime.messages (
@@ -2305,7 +2363,15 @@ select lives_ok(
     $$,
     'room:' || current_setting('test.join_room_id')
   ),
-  'a member may send broadcast on the strict private room topic'
+  '42501',
+  'new row violates row-level security policy for table "messages"',
+  'a member cannot send broadcast on the private room topic'
+);
+select set_config(
+  'realtime.topic',
+  'room:' || current_setting('test.join_room_id')
+    || ':participant:' || current_setting('test.guest_a_participant_id'),
+  true
 );
 select lives_ok(
   format(
@@ -2313,19 +2379,45 @@ select lives_ok(
       insert into realtime.messages (
         topic, extension, payload, event, private
       ) values (
-        %L, 'presence', '{}'::jsonb, 'c2-presence', true
+        %L, 'presence', '{"participantId":"forged"}'::jsonb, 'c2-presence', true
       )
     $$,
     'room:' || current_setting('test.join_room_id')
+      || ':participant:' || current_setting('test.guest_a_participant_id')
   ),
-  'a member may track presence on the strict private room topic'
+  'a member may track Presence only on their participant topic'
+);
+select set_config(
+  'realtime.topic',
+  'room:' || current_setting('test.join_room_id')
+    || ':participant:' || current_setting('test.guest_b_participant_id'),
+  true
+);
+select throws_ok(
+  format(
+    $$
+      insert into realtime.messages (
+        topic, extension, payload, event, private
+      ) values (
+        %L, 'presence', '{}'::jsonb, 'forged-presence', true
+      )
+    $$,
+    'room:' || current_setting('test.join_room_id')
+      || ':participant:' || current_setting('test.guest_b_participant_id')
+  ),
+  '42501',
+  'new row violates row-level security policy for table "messages"',
+  'a member cannot track Presence on another participant topic'
 );
 select is(
   pg_temp.visible_realtime_test_messages(
     'room:' || current_setting('test.join_room_id')
+  ) + pg_temp.visible_realtime_test_messages(
+    'room:' || current_setting('test.join_room_id')
+      || ':participant:' || current_setting('test.guest_a_participant_id')
   ),
-  2::bigint,
-  'a member may receive broadcast and presence on the private room topic'
+  3::bigint,
+  'a member may read Broadcast and Presence authorization rows on participant topics'
 );
 
 select set_config(
@@ -2353,6 +2445,12 @@ select throws_ok(
   'new row violates row-level security policy for table "messages"',
   'an outsider cannot send broadcast to a member room topic'
 );
+select set_config(
+  'realtime.topic',
+  'room:' || current_setting('test.join_room_id')
+    || ':participant:' || current_setting('test.guest_a_participant_id'),
+  true
+);
 select throws_ok(
   format(
     $$
@@ -2363,14 +2461,18 @@ select throws_ok(
       )
     $$,
     'room:' || current_setting('test.join_room_id')
+      || ':participant:' || current_setting('test.guest_a_participant_id')
   ),
   '42501',
   'new row violates row-level security policy for table "messages"',
-  'an outsider cannot track presence in a member room topic'
+  'an outsider cannot track Presence in a participant topic'
 );
 select is(
   pg_temp.visible_realtime_test_messages(
     'room:' || current_setting('test.join_room_id')
+  ) + pg_temp.visible_realtime_test_messages(
+    'room:' || current_setting('test.join_room_id')
+      || ':participant:' || current_setting('test.guest_a_participant_id')
   ),
   0::bigint,
   'an outsider cannot receive room broadcast or presence'
@@ -3478,7 +3580,9 @@ drop function public.c2_join_probe(uuid, text, text, text);
 drop function public.c2_order_probe(uuid, uuid, uuid);
 drop function public.c2_lock_probe(uuid);
 delete from realtime.messages
-where event in ('c2-broadcast', 'c2-presence');
+where event in (
+  'c2-broadcast', 'c2-participant-broadcast', 'c2-presence', 'forged-presence'
+);
 delete from auth.users
 where id in (
   '71000000-0000-4000-8000-000000000071',
