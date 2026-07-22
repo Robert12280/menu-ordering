@@ -139,6 +139,36 @@ async function addOrder(page: Page, optionName: "大杯" | "小杯", quantity: n
   await expect(page.getByRole("dialog", { name: "自訂紅茶" })).toBeHidden();
 }
 
+async function expectFinalSummary(page: Page) {
+  await expect(page.getByRole("heading", { name: "點餐結算" })).toBeVisible();
+  await expect(page.getByText("總計 NT$290")).toBeVisible();
+
+  await page.getByRole("tab", { name: "依品項" }).click();
+  const itemPanel = page.getByRole("tabpanel", { name: "依品項" });
+  for (const [option, quantityAndSubtotal] of [
+    ["大杯", "3 份 · NT$225"],
+    ["小杯", "1 份 · NT$65"],
+  ] as const) {
+    const row = itemPanel.locator(".summary-list > li").filter({ hasText: option });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText(option, { exact: true })).toBeVisible();
+    await expect(row.getByText(quantityAndSubtotal, { exact: true })).toBeVisible();
+  }
+  await expect(itemPanel.getByText("小美 2 份")).toBeVisible();
+
+  await page.getByRole("tab", { name: "依參與者" }).click();
+  for (const [nickname, total] of [
+    ["Host", "NT$75"],
+    ["小美", "NT$150"],
+    ["阿明", "NT$65"],
+  ] as const) {
+    const heading = page.getByRole("heading", { name: nickname, exact: true });
+    await expect(heading).toBeVisible();
+    await expect(heading.locator("..").getByText(total, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("heading", { name: "佳佳" })).toHaveCount(0);
+}
+
 test("four participants correct prices, serialize lock, and reload final summaries", async ({
   browser,
   page: host,
@@ -261,27 +291,10 @@ test("four participants correct prices, serialize lock, and reload final summari
       return key ? JSON.parse(localStorage.getItem(key) ?? "{}").entries?.length ?? 0 : 0;
     }, roomId)).toBe(0);
 
-    await expect(host.getByRole("heading", { name: "點餐結算" })).toBeVisible();
-    await expect(host.getByText("總計 NT$290")).toBeVisible();
-    await expect(host.getByText("3 份 · NT$225")).toBeVisible();
-    await expect(host.getByText("小美 2 份")).toBeVisible();
-    await host.getByRole("tab", { name: "依參與者" }).click();
-    for (const [nickname, total] of [
-      ["Host", "NT$75"],
-      ["小美", "NT$150"],
-      ["阿明", "NT$65"],
-    ] as const) {
-      const heading = host.getByRole("heading", { name: nickname, exact: true });
-      await expect(heading).toBeVisible();
-      await expect(heading.locator("..").getByText(total, { exact: true })).toBeVisible();
-    }
+    await expectFinalSummary(host);
 
     await host.reload();
-    await expect(host.getByText("總計 NT$290")).toBeVisible();
-    await host.getByRole("tab", { name: "依參與者" }).click();
-    await expect(host.getByRole("heading", { name: "小美" })).toBeVisible();
-    await expect(host.getByRole("heading", { name: "阿明" })).toBeVisible();
-    await expect(host.getByRole("heading", { name: "佳佳" })).toHaveCount(0);
+    await expectFinalSummary(host);
 
     const finalState = JSON.parse(localSql(`
       select pg_catalog.jsonb_build_object(

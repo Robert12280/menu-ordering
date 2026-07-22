@@ -1,8 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getRoomSnapshot, markRoomNoticeRead, notFound } = vi.hoisted(() => ({
+const { getRoomSnapshot, lockRoom, markRoomNoticeRead, notFound } = vi.hoisted(() => ({
   getRoomSnapshot: vi.fn(),
+  lockRoom: vi.fn(),
   markRoomNoticeRead: vi.fn(),
   notFound: vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }),
 }));
@@ -12,6 +14,7 @@ vi.mock("@/features/rooms/server/snapshot", () => ({
   markRoomNoticeRead,
   RoomSnapshotError: class RoomSnapshotError extends Error {},
 }));
+vi.mock("@/features/orders/server/lock-room", () => ({ lockRoom }));
 vi.mock("next/navigation", () => ({ notFound }));
 
 import RoomPage from "./page";
@@ -43,5 +46,26 @@ describe("RoomPage", () => {
     expect(screen.getByRole("heading", { name: "點餐房" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "菜單" })).toBeVisible();
     expect(screen.getByText("小美（你）")).toBeVisible();
+  });
+
+  it("returns the atomic lock snapshot to the ordering client", async () => {
+    const page = await RoomPage({ params: Promise.resolve({ roomId: ROOM_ID }) });
+    const initialSnapshot = await getRoomSnapshot.mock.results[0]?.value;
+    const lockedSnapshot = {
+      ...initialSnapshot,
+      version: 2,
+      status: "locked",
+      lockedAt: "2026-07-22T01:00:00.000Z",
+      expiresAt: "2026-07-23T01:00:00.000Z",
+    };
+    lockRoom.mockResolvedValue(lockedSnapshot);
+    const orderTabs = (page as ReactElement<{
+      children: ReactElement<{
+        lockRoom: (expectedVersion: number) => Promise<typeof lockedSnapshot>;
+      }>;
+    }>).props.children;
+
+    await expect(orderTabs.props.lockRoom(1)).resolves.toBe(lockedSnapshot);
+    expect(lockRoom).toHaveBeenCalledWith({ roomId: ROOM_ID, expectedVersion: 1 });
   });
 });

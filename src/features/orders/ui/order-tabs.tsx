@@ -23,6 +23,7 @@ import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { RoomNotices } from "@/features/rooms/ui/room-notices";
 import { ItemCustomizer } from "./item-customizer";
 import { MenuBrowser } from "./menu-browser";
+import { OrderSummary } from "./order-summary";
 
 type TabId = "menu" | "everyone" | "mine";
 
@@ -36,7 +37,7 @@ interface OrderTabsProps {
   initialSnapshot: RoomSnapshot;
   saveLine: (input: OrderLineInput) => Promise<OrderLineView>;
   removeLine: (input: RemoveLineInput) => Promise<unknown>;
-  lockRoom?: (expectedVersion: number) => Promise<void>;
+  lockRoom?: (expectedVersion: number) => Promise<RoomSnapshot>;
   markNoticeRead?: (noticeId: string) => Promise<unknown>;
   enableRealtime?: boolean;
 }
@@ -70,6 +71,7 @@ export function OrderTabs({
   enableRealtime = false,
 }: OrderTabsProps) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
+  const [finalSnapshot, setFinalSnapshot] = useState<RoomSnapshot | null>(null);
   const [selectedTab, setSelectedTab] = useState<TabId>("menu");
   const [customizer, setCustomizer] = useState<CustomizerTarget | null>(null);
   const [pending, setPending] = useState(false);
@@ -120,8 +122,14 @@ export function OrderTabs({
     setLockPending(true);
     setLockError(null);
     try {
-      await lockRoom(snapshot.version);
+      const lockedSnapshot = await lockRoom(snapshot.version);
       setLockDialogOpen(false);
+      setFinalSnapshot(lockedSnapshot);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `/rooms/${lockedSnapshot.roomId}/summary`,
+      );
     } catch {
       setLockError("無法結束點餐，請重新整理後再試");
     } finally {
@@ -376,6 +384,8 @@ export function OrderTabs({
       </li>
     );
   }
+
+  if (finalSnapshot) return <OrderSummary snapshot={finalSnapshot} />;
 
   return (
     <div className="ordering-room">

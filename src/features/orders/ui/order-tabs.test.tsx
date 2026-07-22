@@ -154,9 +154,23 @@ describe("OrderTabs", () => {
     expect(screen.queryByRole("button", { name: "結束點餐" })).not.toBeInTheDocument();
   });
 
-  it("requires the host to confirm before locking the current snapshot", async () => {
+  it("requires confirmation and renders the summary from the atomic lock snapshot", async () => {
     const user = userEvent.setup();
-    const lockRoom = vi.fn().mockResolvedValue(undefined);
+    const lockedSnapshot = {
+      ...snapshot(HOST_ID),
+      version: 6,
+      status: "locked" as const,
+      orderLines: [
+        {
+          ...snapshot(HOST_ID).orderLines[1]!,
+          quantity: 3,
+          unitPriceTwd: 80,
+        },
+      ],
+    };
+    const lockRoom = vi.fn().mockResolvedValue(lockedSnapshot);
+    const historyState = window.history.state;
+    const replaceState = vi.spyOn(window.history, "replaceState");
     render(
       <OrderTabs
         initialSnapshot={snapshot(HOST_ID)}
@@ -173,6 +187,15 @@ describe("OrderTabs", () => {
     await user.click(screen.getByRole("button", { name: "確認結束" }));
     expect(lockRoom).toHaveBeenCalledOnce();
     expect(lockRoom).toHaveBeenCalledWith(5);
+    expect(await screen.findByRole("heading", { name: "點餐結算" })).toBeVisible();
+    expect(screen.getByText("總計 NT$240")).toBeVisible();
+    expect(screen.queryByText("總計 NT$214")).not.toBeInTheDocument();
+    expect(replaceState).toHaveBeenCalledWith(
+      historyState,
+      "",
+      `/rooms/${lockedSnapshot.roomId}/summary`,
+    );
+    replaceState.mockRestore();
   });
 
   it("uses roving tab focus and supports all ARIA tab navigation keys", async () => {

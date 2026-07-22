@@ -1,4 +1,4 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import type { OrderLineInput } from "@/features/orders/domain/order";
 import { lockRoom } from "@/features/orders/server/lock-room";
 import { OrderTabs } from "@/features/orders/ui/order-tabs";
@@ -47,8 +47,7 @@ export default async function RoomPage({ params }: RoomPageProps) {
 
   async function lockOrder(expectedVersion: number) {
     "use server";
-    await lockRoom({ roomId, expectedVersion });
-    redirect(`/rooms/${roomId}/summary`);
+    return lockRoom({ roomId, expectedVersion });
   }
 
   return (
