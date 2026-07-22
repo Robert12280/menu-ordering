@@ -501,6 +501,10 @@ begin
     raise exception using errcode = 'P1004', message = 'invalid credential';
   end if;
 
+  if target_room.status <> 'open' or target_room.expires_at <= now() then
+    raise exception using errcode = 'P1003', message = 'room unavailable';
+  end if;
+
   select participants.id
   into existing_participant_id
   from public.participants
@@ -510,10 +514,6 @@ begin
   if found then
     return query select target_room.id, existing_participant_id;
     return;
-  end if;
-
-  if target_room.status <> 'open' or target_room.expires_at <= now() then
-    raise exception using errcode = 'P1003', message = 'room unavailable';
   end if;
 
   if (
@@ -1254,6 +1254,7 @@ declare
   target_line public.order_lines%rowtype;
   line_result jsonb;
   previous_price integer;
+  room_version bigint;
 begin
   if auth.uid() is null then
     raise exception using errcode = '42501', message = 'authentication required';
@@ -1482,8 +1483,15 @@ begin
     and menu_options.id = selected.option_id
   order by menu_options.option_group_id, menu_options.id;
 
+  update public.rooms
+  set version = version + 1,
+      last_activity_at = now()
+  where id = p_room_id
+  returning version into room_version;
+
   select pg_catalog.jsonb_build_object(
     'outcome', 'upserted',
+    'roomVersion', room_version,
     'line', pg_catalog.jsonb_build_object(
       'id', target_line.id,
       'roomId', target_line.room_id,
@@ -1541,6 +1549,7 @@ declare
   prior_request_hash text;
   prior_result jsonb;
   delete_result jsonb;
+  room_version bigint;
 begin
   if auth.uid() is null then
     raise exception using errcode = '42501', message = 'authentication required';
@@ -1640,8 +1649,15 @@ begin
     );
   end if;
 
+  update public.rooms
+  set version = version + 1,
+      last_activity_at = now()
+  where id = p_room_id
+  returning version into room_version;
+
   delete_result := pg_catalog.jsonb_build_object(
     'outcome', 'deleted',
+    'roomVersion', room_version,
     'orderLineId', target_line.id,
     'participantId', target_line.participant_id,
     'version', target_line.version

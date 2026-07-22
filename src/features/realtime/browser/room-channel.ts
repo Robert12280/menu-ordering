@@ -87,6 +87,7 @@ export async function connectRoomChannel({
   let refreshInFlight: Promise<void> | undefined;
   let refreshQueued = false;
   let reconnectInFlight: Promise<void> | undefined;
+  let initialSubscriptionInFlight: Promise<void> | undefined;
   let firstSubscription = true;
 
   const isActive = () => active && signal?.aborted !== true;
@@ -233,6 +234,31 @@ export async function connectRoomChannel({
     return pending;
   };
 
+  const closeInitialGapAndSettle = () => {
+    if (initialSubscriptionInFlight) return initialSubscriptionInFlight;
+    const pending = serialize(async () => {
+      if (!isActive()) return;
+      try {
+        const latest = await loadAndApplySnapshot();
+        if (!latest || !isActive()) return;
+        if (latest.status !== "open") {
+          onStatus?.("locked");
+          return;
+        }
+        await settleSubscription();
+      } catch {
+        if (isActive()) onStatus?.("offline");
+      }
+    });
+    initialSubscriptionInFlight = pending;
+    void pending.then(() => {
+      if (initialSubscriptionInFlight === pending) {
+        initialSubscriptionInFlight = undefined;
+      }
+    });
+    return pending;
+  };
+
   connectedChannel
     .on("broadcast", { event: "room_changed" }, (value) => {
       const envelope = readBroadcastEnvelope(value);
@@ -258,7 +284,7 @@ export async function connectRoomChannel({
       if (status === "SUBSCRIBED") {
         if (firstSubscription) {
           firstSubscription = false;
-          void settleSubscription();
+          void closeInitialGapAndSettle();
         } else {
           void recoverAndSettle();
         }

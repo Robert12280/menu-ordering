@@ -1,6 +1,6 @@
 begin;
 
-select plan(166);
+select plan(169);
 
 select has_table('public', 'participants', 'participants exists');
 select has_table('public', 'order_lines', 'order_lines exists');
@@ -849,6 +849,53 @@ select results_eq(
   ),
   'same room and user restores the existing participant without a new slot'
 );
+
+reset role;
+update public.rooms
+set status = 'locked'
+where id = current_setting('test.join_room_id')::uuid;
+set local role authenticated;
+select throws_ok(
+  $$
+    select * from pg_temp.join_room_as(
+      'c2000000-0000-4000-8000-000000000002',
+      'join-token-secret',
+      'Alice',
+      'alice',
+      null
+    )
+  $$,
+  'P1003',
+  'room unavailable',
+  'an existing participant cannot restore a locked room'
+);
+
+reset role;
+update public.rooms
+set status = 'open',
+    expires_at = now() - interval '1 second'
+where id = current_setting('test.join_room_id')::uuid;
+set local role authenticated;
+select throws_ok(
+  $$
+    select * from pg_temp.join_room_as(
+      'c2000000-0000-4000-8000-000000000002',
+      'join-token-secret',
+      'Alice',
+      'alice',
+      null
+    )
+  $$,
+  'P1003',
+  'room unavailable',
+  'an existing participant cannot restore an expired room'
+);
+
+reset role;
+update public.rooms
+set expires_at = now() + interval '7 days'
+where id = current_setting('test.join_room_id')::uuid;
+set local role authenticated;
 
 select set_config(
   'test.guest_b_participant_id',
@@ -1769,7 +1816,7 @@ select ok(
     'room', pg_catalog.jsonb_build_object(
       'id', current_setting('test.join_room_id')::uuid,
       'status', 'open',
-      'version', 1,
+      'version', 4,
       'menuVersion', 1
     ),
     'currentParticipantId',
@@ -1880,7 +1927,7 @@ select set_config(
 );
 select throws_ok(
   format(
-    'select public.lock_room(%L::uuid, 2)',
+    'select public.lock_room(%L::uuid, 3)',
     current_setting('test.join_room_id')
   ),
   'P2003',
@@ -1891,7 +1938,7 @@ select set_config(
   'test.lock_room_result',
   public.lock_room(
     current_setting('test.join_room_id')::uuid,
-    1
+    4
   )::text,
   true
 );
@@ -1902,7 +1949,7 @@ select ok(
       'room', pg_catalog.jsonb_build_object(
         'id', current_setting('test.join_room_id')::uuid,
         'status', 'locked',
-        'version', 2
+        'version', 5
       ),
       'currentParticipantId',
         (
@@ -1924,7 +1971,7 @@ select ok(
   )::timestamptz + interval '24 hours'
   and (
     select status = 'locked'
-      and version = 2
+      and version = 5
       and locked_at is not null
       and expires_at = locked_at + interval '24 hours'
     from public.rooms
@@ -2901,7 +2948,7 @@ select ok(
     = current_setting('test.concurrent_order_result')::jsonb->>'second'
   and (
     current_setting('test.concurrent_order_result')::jsonb->>'first'
-  )::jsonb @> '{"outcome":"upserted","line":{"quantity":2,"version":1}}'::jsonb,
+  )::jsonb @> '{"outcome":"upserted","roomVersion":2,"line":{"quantity":2,"version":1}}'::jsonb,
   'concurrent duplicate mutation ids return one identical canonical result'
 );
 select ok(
@@ -2911,12 +2958,54 @@ select ok(
     where room_id = 'b8000000-0000-4000-8000-000000000008'
   )
   and (
+    select version = 2
+    from public.rooms
+    where id = 'b8000000-0000-4000-8000-000000000008'
+  )
+  and (
     select count(*) = 1
     from public.order_mutations
     where room_id = 'b8000000-0000-4000-8000-000000000008'
       and mutation_id = 'b8500000-0000-4000-8000-000000000085'
   ),
   'a concurrent duplicate mutation has one durable effect and one version increment'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  'c2000000-0000-4000-8000-000000000002',
+  true
+);
+select set_config(
+  'test.concurrent_delete_result',
+  public.delete_order_line(
+    'b8000000-0000-4000-8000-000000000008',
+    (
+      select id
+      from public.order_lines
+      where room_id = 'b8000000-0000-4000-8000-000000000008'
+    ),
+    1,
+    'b8600000-0000-4000-8000-000000000086'
+  )::text,
+  true
+);
+reset role;
+select ok(
+  current_setting('test.concurrent_delete_result')::jsonb
+    @> '{"outcome":"deleted","roomVersion":3}'::jsonb
+  and (
+    select version = 3
+    from public.rooms
+    where id = 'b8000000-0000-4000-8000-000000000008'
+  )
+  and not exists (
+    select 1
+    from public.order_lines
+    where room_id = 'b8000000-0000-4000-8000-000000000008'
+  ),
+  'a successful delete atomically advances the room snapshot version'
 );
 
 select set_config(

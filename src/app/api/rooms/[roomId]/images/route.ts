@@ -13,6 +13,13 @@ import {
   createServiceRoleSupabaseClient,
   createUserScopedSupabaseClient,
 } from "@/lib/supabase/server";
+import {
+  assertMutationMetadata,
+  MutationGuardError,
+  mutationGuardResponse,
+  readLimitedJson,
+  SMALL_MUTATION_MAX_BYTES,
+} from "@/lib/http/mutation-guard";
 
 const normalizedMetadataSchema = z.object({
   mimeType: z.literal("image/webp"),
@@ -124,10 +131,18 @@ export async function POST(request: Request, context: RouteContext) {
     return errorResponse("room_not_found", 404);
   }
 
+  try {
+    assertMutationMetadata(request, SMALL_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
+    throw error;
+  }
+
   let rawBody: unknown;
   try {
-    rawBody = await request.json();
-  } catch {
+    rawBody = await readLimitedJson(request, SMALL_MUTATION_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof MutationGuardError) return mutationGuardResponse(error);
     return errorResponse("invalid_normalized_image", 400);
   }
 

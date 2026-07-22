@@ -73,16 +73,21 @@ const finalSnapshot = {
 describe("lockRoom", () => {
   const getUser = vi.fn();
   const rpc = vi.fn();
+  const broadcast = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     getUser.mockResolvedValue({ data: { user: { id: "host-user" } }, error: null });
     rpc.mockResolvedValue({ data: finalSnapshot, error: null });
+    broadcast.mockResolvedValue(undefined);
     createUserScopedSupabaseClient.mockResolvedValue({ auth: { getUser }, rpc });
   });
 
   it("returns the validated final snapshot from the one atomic lock RPC", async () => {
-    const result = await lockRoom({ roomId: ROOM_ID, expectedVersion: 7 });
+    const result = await lockRoom(
+      { roomId: ROOM_ID, expectedVersion: 7 },
+      { broadcast },
+    );
 
     expect(rpc).toHaveBeenCalledOnce();
     expect(rpc).toHaveBeenCalledWith("lock_room", {
@@ -97,6 +102,12 @@ describe("lockRoom", () => {
       expiresAt: "2026-07-23T01:00:00.000Z",
       currentParticipantId: HOST_ID,
       orderLines: [{ id: LINE_ID, quantity: 2, unitPriceTwd: 70 }],
+    });
+    expect(broadcast).toHaveBeenCalledWith({
+      roomId: ROOM_ID,
+      version: 8,
+      entity: "room",
+      action: "locked",
     });
   });
 

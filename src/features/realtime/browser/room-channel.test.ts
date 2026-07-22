@@ -85,8 +85,16 @@ describe("connectRoomChannel", () => {
       replay,
       onSnapshot: vi.fn(),
     });
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
 
-    expect(order).toEqual(["snapshot", "replay", "snapshot", "channel", "subscribe"]);
+    expect(order).toEqual([
+      "snapshot",
+      "replay",
+      "snapshot",
+      "channel",
+      "subscribe",
+      "snapshot",
+    ]);
     expect(harness.client.channel).toHaveBeenCalledWith(`room:${ROOM_ID}`, {
       config: { private: true, presence: { key: PARTICIPANT_ID } },
     });
@@ -126,6 +134,53 @@ describe("connectRoomChannel", () => {
       "apply:6",
       "channel",
       "subscribe",
+    ]);
+  });
+
+  it("closes the event gap with an authoritative snapshot after the first subscription", async () => {
+    const order: string[] = [];
+    const harness = channelHarness(order);
+    harness.channel.track.mockImplementation(async () => {
+      order.push("track");
+      return "ok";
+    });
+    const loadSnapshot = vi.fn()
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:5");
+        return snapshot(5);
+      })
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:5");
+        return snapshot(5);
+      })
+      .mockImplementationOnce(async () => {
+        order.push("snapshot:6");
+        return snapshot(6);
+      });
+
+    await connectRoomChannel({
+      roomId: ROOM_ID,
+      participantId: PARTICIPANT_ID,
+      client: harness.client,
+      loadSnapshot,
+      replay: async () => {
+        order.push("replay");
+      },
+      onSnapshot: (value) => order.push(`apply:${value.version}`),
+    });
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
+
+    expect(order).toEqual([
+      "snapshot:5",
+      "apply:5",
+      "replay",
+      "snapshot:5",
+      "apply:5",
+      "channel",
+      "subscribe",
+      "snapshot:6",
+      "apply:6",
+      "track",
     ]);
   });
 
@@ -194,6 +249,7 @@ describe("connectRoomChannel", () => {
       onSnapshot: vi.fn(),
       onStatus,
     });
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
     order.length = 0;
     harness.channel.track.mockClear();
 
@@ -230,15 +286,16 @@ describe("connectRoomChannel", () => {
       replay,
       onSnapshot: vi.fn(),
     });
+    await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
     harness.channel.track.mockClear();
 
     harness.emitStatus("SUBSCRIBED");
     harness.emitStatus("SUBSCRIBED");
     await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
-    expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    expect(loadSnapshot).toHaveBeenCalledTimes(4);
     releaseReplay?.();
     await vi.waitFor(() => expect(harness.channel.track).toHaveBeenCalledOnce());
-    expect(loadSnapshot).toHaveBeenCalledTimes(4);
+    expect(loadSnapshot).toHaveBeenCalledTimes(5);
     expect(replay).toHaveBeenCalledTimes(2);
   });
 
@@ -270,6 +327,7 @@ describe("connectRoomChannel", () => {
     const loadSnapshot = vi.fn()
       .mockResolvedValueOnce(snapshot(5))
       .mockResolvedValueOnce(snapshot(5))
+      .mockResolvedValueOnce(snapshot(5))
       .mockResolvedValueOnce(snapshot(8));
     const onSnapshot = vi.fn();
     await connectRoomChannel({
@@ -292,9 +350,9 @@ describe("connectRoomChannel", () => {
     });
 
     await vi.advanceTimersByTimeAsync(99);
-    expect(loadSnapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
     expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loadSnapshot).toHaveBeenCalledTimes(4);
     expect(onSnapshot).toHaveBeenLastCalledWith(snapshot(8));
   });
 
@@ -306,6 +364,7 @@ describe("connectRoomChannel", () => {
       resolveFirstRefresh = resolve;
     });
     const loadSnapshot = vi.fn()
+      .mockResolvedValueOnce(snapshot(5))
       .mockResolvedValueOnce(snapshot(5))
       .mockResolvedValueOnce(snapshot(5))
       .mockImplementationOnce(() => firstRefresh)
@@ -329,9 +388,9 @@ describe("connectRoomChannel", () => {
     });
     await vi.advanceTimersByTimeAsync(100);
 
-    expect(loadSnapshot).toHaveBeenCalledTimes(3);
+    expect(loadSnapshot).toHaveBeenCalledTimes(4);
     resolveFirstRefresh?.(snapshot(6));
-    await vi.waitFor(() => expect(loadSnapshot).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(loadSnapshot).toHaveBeenCalledTimes(5));
     await vi.waitFor(() => expect(onSnapshot).toHaveBeenLastCalledWith(snapshot(8)));
   });
 
@@ -356,7 +415,7 @@ describe("connectRoomChannel", () => {
 
     expect(harness.channel.untrack).toHaveBeenCalledOnce();
     expect(harness.client.removeChannel).toHaveBeenCalledWith(harness.channel);
-    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+    expect(loadSnapshot).toHaveBeenCalledTimes(3);
   });
 
   it("aborts initial recovery before replay or subscription effects", async () => {

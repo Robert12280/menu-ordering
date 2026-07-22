@@ -37,7 +37,11 @@ function deferred<T>() {
 function request(body: unknown) {
   return new Request(`http://localhost/api/rooms/${ROOM_ID}/images`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      host: "localhost",
+      origin: "http://localhost",
+    },
     body: JSON.stringify(body),
   });
 }
@@ -177,6 +181,46 @@ describe("POST /api/rooms/:roomId/images", () => {
         token: "signed-upload-token",
       },
     });
+  });
+
+  it("rejects an oversized declared body before reading or authenticating", async () => {
+    const candidate = request(prepareBody);
+    candidate.headers.set("content-length", "4097");
+    const readBody = vi.spyOn(candidate.body!, "getReader");
+
+    const response = await POST(candidate, context());
+
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "payload_too_large" },
+    });
+    expect(readBody).not.toHaveBeenCalled();
+    expect(createUserScopedSupabaseClient).not.toHaveBeenCalled();
+    expect(createServiceRoleSupabaseClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized streaming body without a Content-Length", async () => {
+    const candidate = new Request(
+      `http://localhost/api/rooms/${ROOM_ID}/images`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "localhost",
+          origin: "http://localhost",
+        },
+        body: JSON.stringify({ padding: "x".repeat(4096) }),
+      },
+    );
+
+    const response = await POST(candidate, context());
+
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "payload_too_large" },
+    });
+    expect(createUserScopedSupabaseClient).not.toHaveBeenCalled();
+    expect(createServiceRoleSupabaseClient).not.toHaveBeenCalled();
   });
 
   it("confirms the uploaded object by atomically creating the image and job", async () => {

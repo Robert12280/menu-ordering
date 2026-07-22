@@ -4,6 +4,10 @@ import {
   type OrderLineInput,
   type OrderLineView,
 } from "../domain/order";
+import {
+  broadcastRoomChange,
+  type RoomChangeBroadcaster,
+} from "@/features/realtime/server/broadcast-room-change";
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
 
 export type OrderMutationErrorCode =
@@ -57,6 +61,7 @@ const orderLineSchema = z.object({
 
 const upsertResultSchema = z.object({
   outcome: z.literal("upserted"),
+  roomVersion: z.number().int().positive(),
   line: orderLineSchema,
 });
 
@@ -72,6 +77,7 @@ const upsertMutationResultSchema = z.discriminatedUnion("outcome", [
 
 const deleteResultSchema = z.object({
   outcome: z.literal("deleted"),
+  roomVersion: z.number().int().positive(),
   orderLineId: z.string().uuid(),
   participantId: z.string().uuid(),
   version: z.number().int().positive(),
@@ -119,7 +125,10 @@ async function requireAuthenticatedUser() {
   return supabase;
 }
 
-export async function saveOrderLine(input: SaveOrderLineInput): Promise<OrderLineView> {
+export async function saveOrderLine(
+  input: SaveOrderLineInput,
+  dependencies: { broadcast?: RoomChangeBroadcaster } = {},
+): Promise<OrderLineView> {
   const supabase = await requireAuthenticatedUser();
   let result: { data: unknown; error: { code?: string; details?: string } | null };
   try {
@@ -146,11 +155,18 @@ export async function saveOrderLine(input: SaveOrderLineInput): Promise<OrderLin
       toOrderLineView(parsed.data.line),
     );
   }
+  await (dependencies.broadcast ?? broadcastRoomChange)({
+    roomId: input.roomId,
+    version: parsed.data.roomVersion,
+    entity: "order",
+    action: "upserted",
+  }).catch(() => undefined);
   return toOrderLineView(parsed.data.line);
 }
 
 export async function removeOrderLine(
   input: RemoveOrderLineInput,
+  dependencies: { broadcast?: RoomChangeBroadcaster } = {},
 ): Promise<OrderLineDeletion> {
   const supabase = await requireAuthenticatedUser();
   let result: { data: unknown; error: { code?: string; details?: string } | null };
@@ -174,6 +190,12 @@ export async function removeOrderLine(
       toOrderLineView(parsed.data.line),
     );
   }
+  await (dependencies.broadcast ?? broadcastRoomChange)({
+    roomId: input.roomId,
+    version: parsed.data.roomVersion,
+    entity: "order",
+    action: "deleted",
+  }).catch(() => undefined);
   return {
     orderLineId: parsed.data.orderLineId,
     participantId: parsed.data.participantId,

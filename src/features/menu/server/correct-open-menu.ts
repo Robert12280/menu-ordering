@@ -1,5 +1,9 @@
 import { z } from "zod";
 import type { MenuDraftCategory } from "../domain/menu-draft";
+import {
+  broadcastRoomChange,
+  type RoomChangeBroadcast,
+} from "@/features/realtime/server/broadcast-room-change";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
@@ -54,37 +58,16 @@ export interface CorrectOpenMenuCommand {
   confirmAffectedLineIds?: string[];
 }
 
-export interface RoomCorrectionBroadcast {
-  roomId: string;
-  version: number;
+export type RoomCorrectionBroadcast = RoomChangeBroadcast & {
   entity: "menu";
   action: "corrected";
-}
+};
 
 export interface CorrectOpenMenuDependencies {
   broadcast?: (event: RoomCorrectionBroadcast) => Promise<void>;
 }
 
-export async function broadcastRoomCorrection(
-  event: RoomCorrectionBroadcast,
-): Promise<void> {
-  const supabase = createServiceRoleSupabaseClient();
-  const channel = supabase.channel(`room:${event.roomId}`, {
-    config: { private: true },
-  });
-
-  try {
-    const result = await channel.httpSend("room_changed", {
-      roomId: event.roomId,
-      version: event.version,
-      entity: event.entity,
-      action: event.action,
-    });
-    if (!result.success) throw new Error("realtime broadcast failed");
-  } finally {
-    await supabase.removeChannel(channel);
-  }
-}
+export const broadcastRoomCorrection = broadcastRoomChange;
 
 const impactLineSchema = z.object({
   lineId: z.string().uuid(),
@@ -170,16 +153,12 @@ export async function correctOpenMenu(
     );
   }
 
-  if (dependencies.broadcast) {
-    await dependencies
-      .broadcast({
-        roomId: command.roomId,
-        version: parsed.data.roomVersion,
-        entity: "menu",
-        action: "corrected",
-      })
-      .catch(() => undefined);
-  }
+  await (dependencies.broadcast ?? broadcastRoomCorrection)({
+    roomId: command.roomId,
+    version: parsed.data.roomVersion,
+    entity: "menu",
+    action: "corrected",
+  }).catch(() => undefined);
 
   return parsed.data as CorrectOpenMenuResult;
 }

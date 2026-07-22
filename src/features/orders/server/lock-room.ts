@@ -3,6 +3,10 @@ import {
   RoomSnapshotError,
 } from "@/features/rooms/server/snapshot";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
+import {
+  broadcastRoomChange,
+  type RoomChangeBroadcaster,
+} from "@/features/realtime/server/broadcast-room-change";
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
 
 export type LockRoomErrorCode =
@@ -43,7 +47,10 @@ function mapRpcError(error: { code?: string } | null) {
   return new LockRoomError("lock_failed");
 }
 
-export async function lockRoom(input: LockRoomInput): Promise<LockedRoomSnapshot> {
+export async function lockRoom(
+  input: LockRoomInput,
+  dependencies: { broadcast?: RoomChangeBroadcaster } = {},
+): Promise<LockedRoomSnapshot> {
   const supabase = await createUserScopedSupabaseClient();
   const { data: userData, error: userError } = await supabase.auth.getUser();
   if (userError || !userData.user) throw new LockRoomError("unauthorized");
@@ -72,9 +79,16 @@ export async function lockRoom(input: LockRoomInput): Promise<LockedRoomSnapshot
     throw new LockRoomError("invalid_snapshot");
   }
 
-  return {
+  const snapshot = {
     ...document.snapshot,
     lockedAt: document.lockedAt,
     expiresAt: document.expiresAt,
   };
+  await (dependencies.broadcast ?? broadcastRoomChange)({
+    roomId: input.roomId,
+    version: snapshot.version,
+    entity: "room",
+    action: "locked",
+  }).catch(() => undefined);
+  return snapshot;
 }

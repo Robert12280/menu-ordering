@@ -126,6 +126,7 @@ async function joinGuest(
   await expect.poll(async () => (await context.cookies()).length).toBeGreaterThan(0);
   await page.goto(`/rooms/${roomId}`);
   await expect(page.getByText(`${nickname}（你）`)).toBeVisible();
+  await expect(page.getByText("同步中", { exact: true })).toHaveCount(0);
   return page;
 }
 
@@ -169,7 +170,7 @@ async function expectFinalSummary(page: Page) {
   await expect(page.getByRole("heading", { name: "佳佳" })).toHaveCount(0);
 }
 
-test("four participants correct prices, serialize lock, and reload final summaries", async ({
+test("four participants receive live orders, menu correction, and lock before reload persistence", async ({
   browser,
   page: host,
 }) => {
@@ -196,13 +197,13 @@ test("four participants correct prices, serialize lock, and reload final summari
     ]);
     await host.goto(`/rooms/${roomId}`);
     await expect(host.getByText("Host（你）")).toBeVisible();
+    await expect(host.getByText("同步中", { exact: true })).toHaveCount(0);
 
     await addOrder(host, "大杯", 1);
     await addOrder(alice, "大杯", 2);
     await addOrder(bob, "小杯", 1);
 
     for (const participantPage of [host, alice, bob, carol]) {
-      await participantPage.reload();
       await participantPage.getByRole("tab", { name: "大家點了什麼" }).click();
       for (const nickname of ["Host", "小美", "阿明", "佳佳"]) {
         await expect(participantPage.getByRole("heading", { name: nickname })).toBeVisible();
@@ -215,7 +216,11 @@ test("four participants correct prices, serialize lock, and reload final summari
       const response = await fetch(`/api/rooms/${roomId}/menu`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ expectedVersion: 1, categories, confirmAffectedLineIds: [] }),
+        body: JSON.stringify({
+          expectedVersion: 1,
+          categories,
+          confirmAffectedLineIds: [],
+        }),
       });
       return { status: response.status, body: await response.json() };
     }, {
@@ -240,12 +245,16 @@ test("four participants correct prices, serialize lock, and reload final summari
     });
     expect(correction.status).toBe(200);
 
-    for (const participantPage of [host, alice, bob, carol]) await participantPage.reload();
     await alice.getByRole("tab", { name: "我的點餐" }).click();
     await expect(alice.getByText("小計 NT$150")).toBeVisible();
     await expect(alice.getByText(/價格由 NT\$70 調整為 NT\$75/u)).toBeVisible();
-
+    await host.getByRole("tab", { name: "我的點餐" }).click();
+    await expect(host.getByText("小計 NT$75")).toBeVisible();
+    await bob.getByRole("tab", { name: "我的點餐" }).click();
+    await expect(bob.getByText("小計 NT$65")).toBeVisible();
     await carol.getByRole("tab", { name: "菜單" }).click();
+    await expect(carol.getByText("起 NT$65", { exact: true })).toBeVisible();
+
     await carol.getByRole("button", { name: "自訂 紅茶" }).click();
     await carol.getByRole("radio", { name: "大杯" }).check();
     await guestContexts[2]!.setOffline(true);
@@ -277,6 +286,8 @@ test("four participants correct prices, serialize lock, and reload final summari
     await expect(host.getByRole("dialog", { name: "確認結束點餐" })).toBeVisible();
     await host.getByRole("button", { name: "確認結束" }).click();
     await expect(host).toHaveURL(`/rooms/${roomId}/summary`);
+    await expect(alice.getByText("點餐已結束，目前為唯讀")).toBeVisible();
+    await expect(bob.getByText("點餐已結束，目前為唯讀")).toBeVisible();
     releaseLateWrite();
     await lateWrite;
     await expect(

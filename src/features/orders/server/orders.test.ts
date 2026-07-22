@@ -33,24 +33,32 @@ const trustedLine = {
 describe("order mutations", () => {
   const getUser = vi.fn();
   const rpc = vi.fn();
+  const broadcast = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     getUser.mockResolvedValue({ data: { user: { id: "user-id" } }, error: null });
-    rpc.mockResolvedValue({ data: { outcome: "upserted", line: trustedLine }, error: null });
+    rpc.mockResolvedValue({
+      data: { outcome: "upserted", roomVersion: 4, line: trustedLine },
+      error: null,
+    });
+    broadcast.mockResolvedValue(undefined);
     createUserScopedSupabaseClient.mockResolvedValue({ auth: { getUser }, rpc });
   });
 
   it("saves through exactly one user-scoped upsert RPC and returns its trusted line", async () => {
     await expect(
-      saveOrderLine({
-        roomId: ROOM_ID,
-        mutationId: MUTATION_ID,
-        itemId: ITEM_ID,
-        selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
-        quantity: 2,
-        expectedVersion: 0,
-      }),
+      saveOrderLine(
+        {
+          roomId: ROOM_ID,
+          mutationId: MUTATION_ID,
+          itemId: ITEM_ID,
+          selectedOptions: [{ groupId: OPTION_GROUP_ID, optionId: OPTION_ID }],
+          quantity: 2,
+          expectedVersion: 0,
+        },
+        { broadcast },
+      ),
     ).resolves.toEqual({
       id: LINE_ID,
       participantId: PARTICIPANT_ID,
@@ -69,21 +77,36 @@ describe("order mutations", () => {
       p_expected_version: 0,
       p_mutation_id: MUTATION_ID,
     });
+    expect(broadcast).toHaveBeenCalledWith({
+      roomId: ROOM_ID,
+      version: 4,
+      entity: "order",
+      action: "upserted",
+    });
   });
 
   it("deletes through exactly one user-scoped delete RPC", async () => {
     rpc.mockResolvedValue({
-      data: { outcome: "deleted", orderLineId: LINE_ID, participantId: PARTICIPANT_ID, version: 3 },
+      data: {
+        outcome: "deleted",
+        roomVersion: 5,
+        orderLineId: LINE_ID,
+        participantId: PARTICIPANT_ID,
+        version: 3,
+      },
       error: null,
     });
 
     await expect(
-      removeOrderLine({
-        roomId: ROOM_ID,
-        lineId: LINE_ID,
-        mutationId: MUTATION_ID,
-        expectedVersion: 3,
-      }),
+      removeOrderLine(
+        {
+          roomId: ROOM_ID,
+          lineId: LINE_ID,
+          mutationId: MUTATION_ID,
+          expectedVersion: 3,
+        },
+        { broadcast },
+      ),
     ).resolves.toEqual({
       orderLineId: LINE_ID,
       participantId: PARTICIPANT_ID,
@@ -95,6 +118,12 @@ describe("order mutations", () => {
       p_order_line_id: LINE_ID,
       p_expected_version: 3,
       p_mutation_id: MUTATION_ID,
+    });
+    expect(broadcast).toHaveBeenCalledWith({
+      roomId: ROOM_ID,
+      version: 5,
+      entity: "order",
+      action: "deleted",
     });
   });
 

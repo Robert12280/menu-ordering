@@ -133,4 +133,28 @@ describe("order summary", () => {
     expect(within(participantPanel).getByText("NT$190")).toBeVisible();
     expect(screen.getByText("總計 NT$320")).toBeVisible();
   });
+
+  it("uses roving focus and supports all standard horizontal tab keys", async () => {
+    const user = userEvent.setup();
+    render(<OrderSummary snapshot={snapshot()} />);
+    const itemTab = screen.getByRole("tab", { name: "依品項" });
+    const participantTab = screen.getByRole("tab", { name: "依參與者" });
+
+    expect(itemTab).toHaveAttribute("tabindex", "0");
+    expect(participantTab).toHaveAttribute("tabindex", "-1");
+    itemTab.focus();
+
+    await user.keyboard("{ArrowRight}");
+    expect(participantTab).toHaveFocus();
+    expect(participantTab).toHaveAttribute("aria-selected", "true");
+    expect(participantTab).toHaveAttribute("tabindex", "0");
+    expect(itemTab).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(itemTab).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(participantTab).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(itemTab).toHaveFocus();
+  });
 });

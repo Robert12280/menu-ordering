@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { canonicalizeOptions } from "@/features/orders/domain/order";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 
@@ -116,8 +116,35 @@ export function buildOrderSummary(snapshot: RoomSnapshot): OrderSummaryView {
 }
 
 export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
-  const [selectedTab, setSelectedTab] = useState<"item" | "participant">("item");
+  type SummaryTab = "item" | "participant";
+  const tabs: SummaryTab[] = ["item", "participant"];
+  const [selectedTab, setSelectedTab] = useState<SummaryTab>("item");
+  const tabRefs = useRef<Record<SummaryTab, HTMLButtonElement | null>>({
+    item: null,
+    participant: null,
+  });
   const summary = buildOrderSummary(snapshot);
+
+  function selectTab(tab: SummaryTab, focus = false) {
+    setSelectedTab(tab);
+    if (focus) tabRefs.current[tab]?.focus();
+  }
+
+  function handleTabKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    tab: SummaryTab,
+  ) {
+    const index = tabs.indexOf(tab);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = tabs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    if (nextTab) selectTab(nextTab, true);
+  }
 
   return (
     <section className="order-summary" aria-labelledby="order-summary-title">
@@ -134,9 +161,12 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
           type="button"
           role="tab"
           id="summary-tab-item"
+          ref={(node) => { tabRefs.current.item = node; }}
           aria-controls="summary-panel-item"
           aria-selected={selectedTab === "item"}
-          onClick={() => setSelectedTab("item")}
+          tabIndex={selectedTab === "item" ? 0 : -1}
+          onClick={() => selectTab("item")}
+          onKeyDown={(event) => handleTabKeyDown(event, "item")}
         >
           依品項
         </button>
@@ -144,9 +174,12 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
           type="button"
           role="tab"
           id="summary-tab-participant"
+          ref={(node) => { tabRefs.current.participant = node; }}
           aria-controls="summary-panel-participant"
           aria-selected={selectedTab === "participant"}
-          onClick={() => setSelectedTab("participant")}
+          tabIndex={selectedTab === "participant" ? 0 : -1}
+          onClick={() => selectTab("participant")}
+          onKeyDown={(event) => handleTabKeyDown(event, "participant")}
         >
           依參與者
         </button>
