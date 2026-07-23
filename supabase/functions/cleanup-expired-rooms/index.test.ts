@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createStorageAdapter,
   handleCleanupExpiredRoomsRequest,
   type CleanupDatabaseAdapter,
   type CleanupStorageAdapter,
@@ -34,6 +35,58 @@ function storage(listPages: Array<Array<{ name: string }>>) {
 }
 
 describe("cleanup-expired-rooms Edge function", () => {
+  it("lists relative storage names with the room prefix and removes via the bucket endpoint", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ name: "file.webp" }]), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }));
+    const storageAdapter = createStorageAdapter({
+      supabaseUrl: "http://127.0.0.1:54321",
+      serviceRoleKey: "service-role-key",
+      fetch: fetchMock,
+    });
+
+    await expect(storageAdapter.list("room-9/", 100)).resolves.toEqual([
+      { name: "room-9/file.webp" },
+    ]);
+    await storageAdapter.remove(["room-9/file.webp"]);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://127.0.0.1:54321/storage/v1/object/list/menu-images",
+      {
+        method: "POST",
+        headers: {
+          apikey: "service-role-key",
+          authorization: "Bearer service-role-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          prefix: "room-9/",
+          limit: 100,
+          offset: 0,
+        }),
+      },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://127.0.0.1:54321/storage/v1/object/menu-images",
+      {
+        method: "DELETE",
+        headers: {
+          apikey: "service-role-key",
+          authorization: "Bearer service-role-key",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          prefixes: ["room-9/file.webp"],
+        }),
+      },
+    );
+  });
+
   it("rejects an invalid cron secret before claiming rooms", async () => {
     const db = database();
 

@@ -178,7 +178,7 @@ function createDatabaseAdapter(input: {
   };
 }
 
-function createStorageAdapter(input: {
+export function createStorageAdapter(input: {
   supabaseUrl: string;
   serviceRoleKey: string;
   fetch: typeof fetch;
@@ -216,7 +216,7 @@ function createStorageAdapter(input: {
     async remove(paths) {
       if (paths.length === 0) return;
       const response = await input.fetch(
-        `${input.supabaseUrl}/storage/v1/object/remove`,
+        `${input.supabaseUrl}/storage/v1/object/menu-images`,
         {
           method: "DELETE",
           headers: {
@@ -225,7 +225,6 @@ function createStorageAdapter(input: {
             "content-type": "application/json",
           },
           body: JSON.stringify({
-            bucketId: "menu-images",
             prefixes: paths,
           }),
         },

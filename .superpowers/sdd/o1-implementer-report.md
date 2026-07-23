@@ -14,9 +14,12 @@ COMPLETE
 
 ## Inherited RED
 
-- 前一位代理留下的是 `BLOCKED` 報告，不是可用的 RED 證據；我接手時 migration `006`、pgTAP 與 Edge Function 實作已存在於 worktree。
-- 由於功能實作已先存在，原 brief 要求的「migration 缺席導致 pgTAP 失敗」RED 已無法在不回退他人工作的前提下重現。
-- 我接手後實際重現到的缺口是型別重生後的驗證失敗：
+- production migration `006` 建立前，原實作者先執行過 `npm run supabase -- test db`。
+- 第一輪 RED 是錯誤 RED：`retention_and_limits.sql` fixture room code 先違反 `rooms_code_check`，因此測試在 schema fixture 階段就中斷，只跑了 `2/24`，尚未有效驗證 retention RPC 缺席。
+- 修正 fixture 後、仍在 migration `006` 建立前，再次執行 `npm run supabase -- test db`。
+- 第二輪為有效 RED：`public.claim_expired_rooms(integer,timestamptz)` 不存在，`public.finalize_expired_room(uuid,uuid)` 亦不存在；該次結果為 planned `24` but ran `2`，符合 brief 要求的 migration 缺席失敗方向。
+- 在上述有效 RED 之後，才建立 production migration `202607170006_retention_and_limits.sql` 與後續實作。
+- 我接手後實際重現到的額外缺口是型別重生後的驗證失敗：
   - `npm run lint`
   - 結果：`src/types/database.ts` 第 2 行 parsing error，原因是 `npm run supabase -- gen types ... > src/types/database.ts` 會把 npm script banner 一起寫進檔案。
 
@@ -104,3 +107,31 @@ COMPLETE
 - `git diff --check 0585e12..HEAD`
     - PASS，無輸出，exit 0。
 - 修正 commit：`4fceb115bb31224cf9ab01f0b3f2c0591466cedc` — `fix: tighten retention reclaim boundaries`
+
+## Storage Remove Fix
+
+- 背景：
+  - re-review 前釐清先前「double-prefix」疑慮屬誤判。官方與本機 REST probe 顯示：
+    - `POST /storage/v1/object/list/menu-images` 搭配 `prefix: "sdd-o1-list-probe/"` 時，回傳 `name: "file.webp"`，也就是相對名稱。
+    - 因此 adapter 既有 `${prefix}${name}` 拼接是正確行為，這次修復明確保留。
+  - 真正的 production 問題在 `remove`：
+    - `DELETE /storage/v1/object/remove` + body `{ bucketId, prefixes }` 會回 `200` 與 `[]`，但物件仍存在。
+    - 實測可正確刪除的是 `DELETE /storage/v1/object/menu-images` + body `{ prefixes }`。
+- RED：
+  - `npx vitest run supabase/functions/cleanup-expired-rooms/index.test.ts --environment node --reporter=verbose`
+    - FAIL。新增的 adapter-level test 明確驗出第 2 次 fetch 仍呼叫 `http://127.0.0.1:54321/storage/v1/object/remove`，且 body 仍含 `bucketId: "menu-images"`。
+- GREEN：
+  - 最小修正 `supabase/functions/cleanup-expired-rooms/index.ts`：
+    - 保留 `list` 將相對 `name` 轉為完整 `${prefix}${name}`。
+    - 將 `remove` endpoint 改為 `/storage/v1/object/menu-images`。
+    - 將 `remove` body 改為僅送 `{ prefixes }`。
+- 驗證：
+  - `npx vitest run supabase/functions/cleanup-expired-rooms/index.test.ts --environment node --reporter=verbose`
+    - PASS，1 file / 6 tests。
+  - `npm run lint`
+    - PASS。
+  - `npm run typecheck`
+    - PASS。
+  - `git diff --check 0585e12..HEAD`
+    - PASS，無輸出，exit 0。
+- 修正 commit：`TBD_AFTER_STORAGE_REMOVE_FIX_COMMIT`
