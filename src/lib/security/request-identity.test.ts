@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDeviceCookie,
   normalizeIpAddress,
@@ -10,53 +10,54 @@ import {
 const SECRET = "rate-limit-secret";
 const DEVICE_SECRET = "device-cookie-secret";
 
-describe("request identity", () => {
-  it("trusts only Vercel's production client IP header", async () => {
-    const request = new Request("https://example.com/api/rooms", {
-      headers: {
-        "x-vercel-forwarded-for": "198.51.100.7",
-        "x-forwarded-for": "203.0.113.4",
-        "x-real-ip": "203.0.113.5",
-      },
-    });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
+describe("request identity", () => {
+  it("selects the first valid token from a trusted multi-value Vercel header", async () => {
     await expect(
-      resolveClientIp(request, {
-        environment: "production",
-        socketAddress: "192.0.2.10",
-      }),
+      resolveClientIp(" , 198.51.100.7, 203.0.113.4 "),
     ).resolves.toBe("198.51.100.7");
   });
 
-  it("ignores spoofable production alternatives when Vercel's header is absent", async () => {
-    const request = new Request("https://example.com/api/join", {
-      headers: {
-        "x-forwarded-for": "203.0.113.4",
-        "x-real-ip": "203.0.113.5",
-      },
-    });
-
+  it("trims and normalizes IPv4 and IPv6 tokens from a trusted header", async () => {
     await expect(
-      resolveClientIp(request, {
-        environment: "production",
-        socketAddress: "192.0.2.10",
-      }),
-    ).rejects.toThrow("client_ip_unavailable");
+      resolveClientIp(" ::ffff:198.51.100.7 , 2001:0db8:0000:0000:0000:ff00:0042:8329 "),
+    ).resolves.toBe("198.51.100.7");
+    await expect(
+      resolveClientIp(" garbage, 2001:0db8:0000:0000:0000:ff00:0042:8329 "),
+    ).resolves.toBe("2001:db8::ff00:42:8329");
   });
 
-  it("uses the explicit local socket fallback outside production", async () => {
-    const request = new Request("http://localhost:3000/api/join", {
-      headers: {
-        "x-forwarded-for": "203.0.113.4",
-      },
+  it.each([null, "", " , , ", "garbage, example.com", "unknown"])(
+    "rejects malformed trusted header input %p with a controlled error",
+    async (value) => {
+      await expect(resolveClientIp(value)).rejects.toMatchObject({
+        code: value ? "invalid_client_ip" : "client_ip_unavailable",
+      });
+    },
+  );
+
+  it("uses constant-time signature verification for a valid cookie", async () => {
+    const verifySpy = vi.spyOn(globalThis.crypto.subtle, "verify");
+    const cookie = await createDeviceCookie({
+      secret: DEVICE_SECRET,
+      isProduction: false,
+      now: new Date("2026-07-23T12:00:00.000Z"),
+      deviceId: "device-123",
     });
 
-    await expect(
-      resolveClientIp(request, {
-        environment: "development",
-        socketAddress: "::ffff:127.0.0.1",
-      }),
-    ).resolves.toBe("127.0.0.1");
+    const result = await readOrCreateDeviceId({
+      cookieHeader: cookie.value,
+      secret: DEVICE_SECRET,
+      isProduction: false,
+      now: new Date("2026-07-23T12:10:00.000Z"),
+    });
+
+    expect(result.reusedExisting).toBe(true);
+    expect(verifySpy).toHaveBeenCalledOnce();
+    verifySpy.mockRestore();
   });
 
   it.each([
@@ -97,10 +98,11 @@ describe("request identity", () => {
     expect(result.setCookie).toBeNull();
   });
 
-  it("rejects a tampered device cookie and issues a replacement with safe attributes", async () => {
+  it("rejects a tampered device cookie with constant-time verification and issues a replacement with safe attributes", async () => {
+    const verifySpy = vi.spyOn(globalThis.crypto.subtle, "verify");
     const result = await readOrCreateDeviceId({
       cookieHeader:
-        "order_device=device-123.invalidsig.1784808000; session=ignored",
+        `order_device=device-123.${"0".repeat(64)}.1893456000; session=ignored`,
       secret: DEVICE_SECRET,
       isProduction: true,
       now: new Date("2026-07-23T12:00:00.000Z"),
@@ -114,5 +116,7 @@ describe("request identity", () => {
     expect(result.setCookie).toContain("Path=/");
     expect(result.setCookie).toContain("Max-Age=86400");
     expect(result.setCookie).toContain("Secure");
+    expect(verifySpy).toHaveBeenCalledOnce();
+    verifySpy.mockRestore();
   });
 });

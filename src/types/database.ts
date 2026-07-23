@@ -799,6 +799,17 @@ export type Database = {
           room_id: string | null
         }[]
       }
+      consume_join_failure_rate_limit: {
+        Args: {
+          p_device_key_hash: string
+          p_ip_key_hash: string
+          p_now?: string
+        }
+        Returns: {
+          allowed: boolean
+          retry_after_seconds: number
+        }[]
+      }
       consume_rate_limit: {
         Args: {
           p_key_hash: string

@@ -14,14 +14,15 @@ import {
 } from "@/lib/http/mutation-guard";
 import { readServerEnv } from "@/lib/env/server";
 import {
-  RateLimitExceededError,
-  consumeRateLimit,
+  JoinFailureRateLimitExceededError,
+  consumeJoinFailureRateLimit,
 } from "@/lib/security/rate-limit";
 import {
+  RequestIdentityError,
   readOrCreateDeviceId,
   requestKey,
-  resolveClientIp,
 } from "@/lib/security/request-identity";
+import { resolveServerRequestIp } from "@/lib/security/request-ip.server";
 
 const normalizedRoomCodePattern = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u;
 const inviteTokenPattern = /^[0-9a-f]{32}$/u;
@@ -49,12 +50,12 @@ const errorStatuses: Record<JoinRoomErrorCode, number> = {
   join_failed: 500,
 };
 
-class ShortCodeRateLimitError extends RateLimitExceededError {
+class ShortCodeRateLimitError extends JoinFailureRateLimitExceededError {
   constructor(
     retryAfterSeconds: number,
     readonly deviceCookie: string | null,
   ) {
-    super("join-failure", retryAfterSeconds);
+    super(retryAfterSeconds);
     this.name = "ShortCodeRateLimitError";
   }
 }
@@ -66,25 +67,18 @@ async function enforceShortCodeFailureRateLimit(request: Request) {
     secret: env.RATE_LIMIT_HMAC_SECRET,
     isProduction: (env.NODE_ENV ?? "development") === "production",
   });
-  const ipAddress = await resolveClientIp(request, {
-    environment: env.NODE_ENV ?? "development",
-  });
+  const ipAddress = await resolveServerRequestIp(
+    request,
+    env.NODE_ENV ?? "development",
+  );
 
   try {
-    await consumeRateLimit({
-      scope: "join-failure:ip",
-      key: await requestKey(ipAddress, env.RATE_LIMIT_HMAC_SECRET),
-      limit: 10,
-      windowSeconds: 600,
-    });
-    await consumeRateLimit({
-      scope: "join-failure:device",
-      key: await requestKey(device.deviceId, env.RATE_LIMIT_HMAC_SECRET),
-      limit: 5,
-      windowSeconds: 600,
+    await consumeJoinFailureRateLimit({
+      ipKey: await requestKey(ipAddress, env.RATE_LIMIT_HMAC_SECRET),
+      deviceKey: await requestKey(device.deviceId, env.RATE_LIMIT_HMAC_SECRET),
     });
   } catch (error) {
-    if (error instanceof RateLimitExceededError) {
+    if (error instanceof JoinFailureRateLimitExceededError) {
       throw new ShortCodeRateLimitError(
         error.retryAfterSeconds,
         device.setCookie,
@@ -111,19 +105,20 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json(await joinRoom(parsed.data));
-  } catch (error) {
-    if (error instanceof MutationGuardError) {
-      return mutationGuardResponse(error);
-    }
-    if (error instanceof JoinRoomError) {
-      if (error.code === "room_unavailable") {
+    try {
+      return NextResponse.json(await joinRoom(parsed.data));
+    } catch (error) {
+      if (
+        error instanceof JoinRoomError &&
+        error.code === "room_unavailable" &&
+        "roomCode" in parsed.data
+      ) {
         try {
           const { deviceCookie } = await enforceShortCodeFailureRateLimit(request);
           return NextResponse.json(
-            { error: { code: error.code } },
+            { error: { code: "room_unavailable" } },
             {
-              status: errorStatuses[error.code],
+              status: errorStatuses.room_unavailable,
               headers: deviceCookie ? { "Set-Cookie": deviceCookie } : undefined,
             },
           );
@@ -142,15 +137,28 @@ export async function POST(request: Request) {
               },
             );
           }
+          if (limitError instanceof RequestIdentityError) {
+            return NextResponse.json(
+              { error: { code: "request_identity_failed" } },
+              { status: 500 },
+            );
+          }
           throw limitError;
         }
       }
-
-      return NextResponse.json(
-        { error: { code: error.code } },
-        { status: errorStatuses[error.code] },
-      );
+      if (error instanceof JoinRoomError) {
+        return NextResponse.json(
+          { error: { code: error.code } },
+          { status: errorStatuses[error.code] },
+        );
+      }
+      throw error;
     }
+  } catch (error) {
+    if (error instanceof MutationGuardError) {
+      return mutationGuardResponse(error);
+    }
+
     return NextResponse.json(
       { error: { code: "join_failed" } },
       { status: 500 },

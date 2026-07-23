@@ -12,15 +12,23 @@ interface ConsumeRateLimitRpcResponse {
 
 interface RateLimitRpcClient {
   rpc(
-    functionName: "consume_rate_limit",
+    functionName: "consume_rate_limit" | "consume_join_failure_rate_limit",
     arguments_: {
-      p_key_hash: string;
-      p_limit: number;
-      p_scope: string;
-      p_window_seconds: number;
+      p_key_hash?: string;
+      p_limit?: number;
+      p_scope?: string;
+      p_window_seconds?: number;
       p_now: string;
+      p_device_key_hash?: string;
+      p_ip_key_hash?: string;
     },
   ): Promise<{ data: unknown; error: { message?: string } | null }>;
+}
+
+interface JoinFailureRateLimitRpcResponse {
+  allowed: boolean;
+  retryAfterSeconds?: number;
+  retry_after_seconds?: number;
 }
 
 export class RateLimitExceededError extends Error {
@@ -30,6 +38,13 @@ export class RateLimitExceededError extends Error {
   ) {
     super(scope);
     this.name = "RateLimitExceededError";
+  }
+}
+
+export class JoinFailureRateLimitExceededError extends Error {
+  constructor(readonly retryAfterSeconds: number) {
+    super("join_failure_rate_limited");
+    this.name = "JoinFailureRateLimitExceededError";
   }
 }
 
@@ -89,5 +104,42 @@ export async function consumeRateLimit(options: {
     remaining: parsed.remaining,
     retryAfterSeconds,
     windowStart,
+  };
+}
+
+export async function consumeJoinFailureRateLimit(options: {
+  ipKey: string;
+  deviceKey: string;
+  now?: Date;
+  client?: RateLimitRpcClient;
+}) {
+  const now = options.now ?? new Date();
+  const client =
+    options.client ??
+    ((createServiceRoleSupabaseClient() as unknown) as RateLimitRpcClient);
+  const { data, error } = await client.rpc("consume_join_failure_rate_limit", {
+    p_ip_key_hash: options.ipKey,
+    p_device_key_hash: options.deviceKey,
+    p_now: now.toISOString(),
+  });
+
+  if (error) {
+    throw new Error(error.message ?? "join_failure_rate_limit_failed");
+  }
+
+  const parsed = Array.isArray(data)
+    ? ((data[0] as JoinFailureRateLimitRpcResponse | undefined) ?? null)
+    : (data as JoinFailureRateLimitRpcResponse | null);
+  const retryAfterSeconds = parsed?.retryAfterSeconds ?? parsed?.retry_after_seconds;
+  if (!parsed || typeof parsed.allowed !== "boolean") {
+    throw new Error("invalid_join_failure_rate_limit_response");
+  }
+  if (!parsed.allowed) {
+    throw new JoinFailureRateLimitExceededError(retryAfterSeconds ?? 1);
+  }
+
+  return {
+    allowed: true,
+    retryAfterSeconds: retryAfterSeconds ?? 0,
   };
 }

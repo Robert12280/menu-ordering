@@ -10,26 +10,24 @@ const { JoinRoomError, joinRoom } = vi.hoisted(() => {
   return { JoinRoomError: MockJoinRoomError, joinRoom: vi.fn() };
 });
 const { readServerEnv } = vi.hoisted(() => ({ readServerEnv: vi.fn() }));
-const { consumeRateLimit, RateLimitExceededError } = vi.hoisted(() => {
-  class MockRateLimitExceededError extends Error {
+const { consumeJoinFailureRateLimit, JoinFailureRateLimitExceededError } = vi.hoisted(() => {
+  class MockJoinFailureRateLimitExceededError extends Error {
     constructor(
-      readonly scope: string,
       readonly retryAfterSeconds: number,
     ) {
-      super(scope);
-      this.name = "RateLimitExceededError";
+      super("join-failure-rate-limited");
+      this.name = "JoinFailureRateLimitExceededError";
     }
   }
 
   return {
-    consumeRateLimit: vi.fn(),
-    RateLimitExceededError: MockRateLimitExceededError,
+    consumeJoinFailureRateLimit: vi.fn(),
+    JoinFailureRateLimitExceededError: MockJoinFailureRateLimitExceededError,
   };
 });
-const { readOrCreateDeviceId, requestKey, resolveClientIp } = vi.hoisted(() => ({
+const { readOrCreateDeviceId, requestKey } = vi.hoisted(() => ({
   readOrCreateDeviceId: vi.fn(),
   requestKey: vi.fn(),
-  resolveClientIp: vi.fn(),
 }));
 
 vi.mock("@/features/participants/server/join-room", () => ({
@@ -38,14 +36,20 @@ vi.mock("@/features/participants/server/join-room", () => ({
 }));
 vi.mock("@/lib/env/server", () => ({ readServerEnv }));
 vi.mock("@/lib/security/rate-limit", () => ({
-  consumeRateLimit,
-  RateLimitExceededError,
+  consumeJoinFailureRateLimit,
+  JoinFailureRateLimitExceededError,
+  RateLimitExceededError: class MockRateLimitExceededError extends Error {},
 }));
-vi.mock("@/lib/security/request-identity", () => ({
-  readOrCreateDeviceId,
-  requestKey,
-  resolveClientIp,
-}));
+vi.mock("@/lib/security/request-identity", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/security/request-identity")>(
+    "@/lib/security/request-identity",
+  );
+  return {
+    ...actual,
+    readOrCreateDeviceId,
+    requestKey,
+  };
+});
 
 import { POST } from "./route";
 
@@ -85,7 +89,10 @@ describe("POST /api/join", () => {
     requestKey.mockImplementation(async (value: string, secret: string) => {
       return `${secret}:${value}`;
     });
-    resolveClientIp.mockResolvedValue("198.51.100.7");
+    consumeJoinFailureRateLimit.mockResolvedValue({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
   });
 
   it.each([
@@ -189,50 +196,73 @@ describe("POST /api/join", () => {
   });
 
   it("does not count a successful short-code join as a failed attempt", async () => {
-    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+    const response = await POST(
+      request(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { "x-forwarded-for": "198.51.100.7" },
+      ),
+    );
 
     expect(response.status).toBe(200);
-    expect(consumeRateLimit).not.toHaveBeenCalled();
+    expect(consumeJoinFailureRateLimit).not.toHaveBeenCalled();
   });
 
-  it("counts a failed short-code join against both IP and device buckets", async () => {
+  it("uses the local forwarded socket seam in test for a failed short-code join", async () => {
     joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
 
-    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+    const response = await POST(
+      request(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { "x-forwarded-for": "::ffff:198.51.100.7" },
+      ),
+    );
 
     expect(response.status).toBe(404);
-    expect(consumeRateLimit).toHaveBeenNthCalledWith(1, {
-      scope: "join-failure:ip",
-      key: "rate-limit-secret:198.51.100.7",
-      limit: 10,
-      windowSeconds: 600,
-    });
-    expect(consumeRateLimit).toHaveBeenNthCalledWith(2, {
-      scope: "join-failure:device",
-      key: "rate-limit-secret:device-123",
-      limit: 5,
-      windowSeconds: 600,
+    expect(consumeJoinFailureRateLimit).toHaveBeenCalledWith({
+      ipKey: "rate-limit-secret:198.51.100.7",
+      deviceKey: "rate-limit-secret:device-123",
     });
   });
 
   it("maps a failed short-code limit to HTTP 429 with Retry-After", async () => {
     joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
-    consumeRateLimit.mockResolvedValueOnce({
-      allowed: true,
-      remaining: 0,
-      retryAfterSeconds: 0,
-    });
-    consumeRateLimit.mockRejectedValueOnce(
-      new RateLimitExceededError("join-failure:device", 271),
+    consumeJoinFailureRateLimit.mockRejectedValueOnce(
+      new JoinFailureRateLimitExceededError(271),
     );
 
-    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+    const response = await POST(
+      request(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { "x-forwarded-for": "198.51.100.7" },
+      ),
+    );
 
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("271");
     await expect(response.json()).resolves.toEqual({
       error: { code: "rate_limited" },
     });
+  });
+
+  it("ignores spoofed production x-forwarded-for when Vercel's trusted header is absent", async () => {
+    joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
+    readServerEnv.mockReturnValue({
+      NODE_ENV: "production",
+      RATE_LIMIT_HMAC_SECRET: "rate-limit-secret",
+    });
+
+    const response = await POST(
+      request(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { "x-forwarded-for": "198.51.100.7" },
+      ),
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "request_identity_failed" },
+    });
+    expect(consumeJoinFailureRateLimit).not.toHaveBeenCalled();
   });
 
   it("reissues a signed device cookie when the incoming one is tampered", async () => {
@@ -247,7 +277,10 @@ describe("POST /api/join", () => {
     const response = await POST(
       request(
         { nickname: "小美", roomCode: "2AB3CD" },
-        { cookie: "order_device=device-123.invalidsig.1784894400" },
+        {
+          cookie: "order_device=device-123.invalidsig.1784894400",
+          "x-forwarded-for": "198.51.100.7",
+        },
       ),
     );
 

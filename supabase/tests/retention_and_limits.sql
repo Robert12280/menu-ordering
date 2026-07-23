@@ -1,6 +1,6 @@
 begin;
 
-select plan(29);
+select plan(35);
 
 select has_function(
   'public',
@@ -30,6 +30,12 @@ select has_function(
   'create_room_with_rate_limit',
   array['text', 'text', 'timestamp with time zone'],
   'room creation limit wrapper exists with a controllable clock'
+);
+select has_function(
+  'public',
+  'consume_join_failure_rate_limit',
+  array['text', 'text', 'timestamp with time zone'],
+  'join failure rate-limit wrapper exists with a controllable clock'
 );
 select ok(
   has_function_privilege(
@@ -61,6 +67,24 @@ select ok(
     'execute'
   ),
   'authenticated callers may execute the room creation limit wrapper'
+);
+select ok(
+  has_function_privilege(
+    'service_role',
+    'public.consume_join_failure_rate_limit(text,text,timestamp with time zone)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'public.consume_join_failure_rate_limit(text,text,timestamp with time zone)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'anon',
+    'public.consume_join_failure_rate_limit(text,text,timestamp with time zone)',
+    'execute'
+  ),
+  'only the service role may execute the join failure rate-limit wrapper'
 );
 select ok(
   not has_table_privilege('authenticated', 'public.rate_limit_buckets', 'select')
@@ -457,6 +481,196 @@ select ok(
       and key_hash = 'create-ip-should-not-consume'
   ),
   'a user-limited create does not partially consume the IP bucket'
+);
+
+create temp table successful_join_failure_limit as
+select *
+from public.consume_join_failure_rate_limit(
+  'join-ip-success',
+  'join-device-success',
+  '2026-07-23T14:00:00Z'::timestamptz
+);
+
+select ok(
+  (select allowed from successful_join_failure_limit)
+  and (select retry_after_seconds = 0 from successful_join_failure_limit)
+  and exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'join-failure:ip'
+      and key_hash = 'join-ip-success'
+      and count = 1
+      and window_start = '2026-07-23T14:00:00Z'::timestamptz
+  )
+  and exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'join-failure:device'
+      and key_hash = 'join-device-success'
+      and count = 1
+      and window_start = '2026-07-23T14:00:00Z'::timestamptz
+  ),
+  'successful join failure consume increments both buckets in one window'
+);
+
+insert into public.rate_limit_buckets (scope, key_hash, window_start, count)
+values (
+  'join-failure:device',
+  'join-device-blocked',
+  '2026-07-23T14:00:00Z'::timestamptz,
+  5
+);
+
+create temp table blocked_join_failure_device as
+select *
+from public.consume_join_failure_rate_limit(
+  'join-ip-should-not-consume',
+  'join-device-blocked',
+  '2026-07-23T14:09:00Z'::timestamptz
+);
+
+select ok(
+  not (select allowed from blocked_join_failure_device)
+  and (select retry_after_seconds = 60 from blocked_join_failure_device)
+  and not exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'join-failure:ip'
+      and key_hash = 'join-ip-should-not-consume'
+  ),
+  'a device-limited join failure does not partially consume the IP bucket'
+);
+
+insert into public.rate_limit_buckets (scope, key_hash, window_start, count)
+values (
+  'join-failure:ip',
+  'join-ip-blocked',
+  '2026-07-23T14:00:00Z'::timestamptz,
+  10
+);
+
+create temp table blocked_join_failure_ip as
+select *
+from public.consume_join_failure_rate_limit(
+  'join-ip-blocked',
+  'join-device-should-not-consume',
+  '2026-07-23T14:09:00Z'::timestamptz
+);
+
+select ok(
+  not (select allowed from blocked_join_failure_ip)
+  and (select retry_after_seconds = 60 from blocked_join_failure_ip)
+  and not exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'join-failure:device'
+      and key_hash = 'join-device-should-not-consume'
+  ),
+  'an IP-limited join failure does not partially consume the device bucket'
+);
+
+create extension if not exists dblink with schema extensions;
+
+create function pg_temp.concurrent_join_failure_result()
+returns jsonb
+language plpgsql
+as $$
+declare
+  connection_string text := format(
+    'host=%s port=%s dbname=%I user=postgres password=postgres',
+    inet_server_addr(), inet_server_port(), current_database()
+  );
+  first_result jsonb;
+  second_result jsonb;
+begin
+  perform extensions.dblink_connect('join_failure_seed', connection_string);
+  perform extensions.dblink_exec(
+    'join_failure_seed',
+    $sql$
+      insert into public.rate_limit_buckets (scope, key_hash, window_start, count)
+      values
+        (
+          'join-failure:ip',
+          'join-ip-concurrent',
+          '2026-07-23T15:00:00Z'::timestamptz,
+          9
+        ),
+        (
+          'join-failure:device',
+          'join-device-concurrent',
+          '2026-07-23T15:00:00Z'::timestamptz,
+          4
+        )
+    $sql$
+  );
+  perform extensions.dblink_disconnect('join_failure_seed');
+
+  perform extensions.dblink_connect('join_failure_a', connection_string);
+  perform extensions.dblink_connect('join_failure_b', connection_string);
+  perform extensions.dblink_send_query(
+    'join_failure_a',
+    $sql$
+      select row_to_json(result)::text
+      from (
+        select allowed, retry_after_seconds
+        from public.consume_join_failure_rate_limit(
+          'join-ip-concurrent',
+          'join-device-concurrent',
+          '2026-07-23T15:00:00Z'::timestamptz
+        ),
+        pg_catalog.pg_sleep(2)
+      ) as result
+    $sql$
+  );
+
+  select result::jsonb
+  into second_result
+  from extensions.dblink(
+    'join_failure_b',
+    $sql$
+      select row_to_json(result)::text
+      from public.consume_join_failure_rate_limit(
+        'join-ip-concurrent',
+        'join-device-concurrent',
+        '2026-07-23T15:00:00Z'::timestamptz
+      ) as result
+    $sql$
+  ) as response(result text);
+
+  while extensions.dblink_is_busy('join_failure_a') = 1 loop
+    perform pg_catalog.pg_sleep(0.1);
+  end loop;
+
+  select result::jsonb
+  into first_result
+  from extensions.dblink_get_result('join_failure_a') as response(result text);
+
+  perform extensions.dblink_disconnect('join_failure_a');
+  perform extensions.dblink_disconnect('join_failure_b');
+
+  return jsonb_build_object('first', first_result, 'second', second_result);
+exception when others then
+  begin perform extensions.dblink_disconnect('join_failure_seed'); exception when others then null; end;
+  begin perform extensions.dblink_disconnect('join_failure_a'); exception when others then null; end;
+  begin perform extensions.dblink_disconnect('join_failure_b'); exception when others then null; end;
+  raise;
+end;
+$$;
+
+select set_config(
+  'test.concurrent_join_failure_result',
+  pg_temp.concurrent_join_failure_result()::text,
+  true
+);
+
+select is(
+  (
+    select ((current_setting('test.concurrent_join_failure_result')::jsonb #> '{first}') ->> 'allowed')::boolean::int
+  ) + (
+    select ((current_setting('test.concurrent_join_failure_result')::jsonb #> '{second}') ->> 'allowed')::boolean::int
+  ),
+  1,
+  'concurrent join failure consumes allow only one success at the shared threshold edge'
 );
 
 create temp table exact_claim as

@@ -369,6 +369,97 @@ begin
 end;
 $$;
 
+create function public.consume_join_failure_rate_limit(
+  p_ip_key_hash text,
+  p_device_key_hash text,
+  p_now timestamptz default now()
+)
+returns table (
+  allowed boolean,
+  retry_after_seconds integer
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_window_start timestamptz;
+  current_window_end timestamptz;
+  ip_count integer := 0;
+  device_count integer := 0;
+  ip_retry integer := 0;
+  device_retry integer := 0;
+begin
+  if p_ip_key_hash is null
+    or p_ip_key_hash = ''
+    or p_device_key_hash is null
+    or p_device_key_hash = ''
+    or p_now is null then
+    raise exception using errcode = '22023', message = 'invalid join failure rate limit arguments';
+  end if;
+
+  current_window_start := private.rate_limit_window_start(p_now, 600);
+  current_window_end := current_window_start + interval '10 minutes';
+
+  perform pg_catalog.pg_advisory_xact_lock(
+    hashtextextended(
+      'join-failure:device:' || p_device_key_hash || ':' || current_window_start::text,
+      0
+    )
+  );
+  perform pg_catalog.pg_advisory_xact_lock(
+    hashtextextended(
+      'join-failure:ip:' || p_ip_key_hash || ':' || current_window_start::text,
+      0
+    )
+  );
+
+  select buckets.count
+  into device_count
+  from public.rate_limit_buckets as buckets
+  where buckets.scope = 'join-failure:device'
+    and buckets.key_hash = p_device_key_hash
+    and buckets.window_start = current_window_start;
+
+  select buckets.count
+  into ip_count
+  from public.rate_limit_buckets as buckets
+  where buckets.scope = 'join-failure:ip'
+    and buckets.key_hash = p_ip_key_hash
+    and buckets.window_start = current_window_start;
+
+  if coalesce(device_count, 0) >= 5 or coalesce(ip_count, 0) >= 10 then
+    device_retry := case
+      when coalesce(device_count, 0) >= 5
+        then greatest(1, ceil(extract(epoch from current_window_end - p_now))::integer)
+      else 0
+    end;
+    ip_retry := case
+      when coalesce(ip_count, 0) >= 10
+        then greatest(1, ceil(extract(epoch from current_window_end - p_now))::integer)
+      else 0
+    end;
+
+    return query
+    select false, greatest(device_retry, ip_retry);
+    return;
+  end if;
+
+  insert into public.rate_limit_buckets as buckets (scope, key_hash, window_start, count)
+  values ('join-failure:device', p_device_key_hash, current_window_start, 1)
+  on conflict on constraint rate_limit_buckets_pkey do update
+  set count = buckets.count + 1;
+
+  insert into public.rate_limit_buckets as buckets (scope, key_hash, window_start, count)
+  values ('join-failure:ip', p_ip_key_hash, current_window_start, 1)
+  on conflict on constraint rate_limit_buckets_pkey do update
+  set count = buckets.count + 1;
+
+  return query
+  select true, 0;
+end;
+$$;
+
 revoke all on function public.set_room_expiry() from public, anon, authenticated, service_role;
 revoke all on function public.claim_expired_rooms(integer, timestamptz)
 from public, anon, authenticated, service_role;
@@ -381,6 +472,10 @@ revoke all on function public.consume_rate_limit(
 )
 from public, anon, authenticated, service_role;
 revoke all on function public.create_room_with_rate_limit(
+  text, text, timestamptz
+)
+from public, anon, authenticated, service_role;
+revoke all on function public.consume_join_failure_rate_limit(
   text, text, timestamptz
 )
 from public, anon, authenticated, service_role;
@@ -399,6 +494,10 @@ grant execute on function public.create_room_with_rate_limit(
   text, text, timestamptz
 )
 to authenticated;
+grant execute on function public.consume_join_failure_rate_limit(
+  text, text, timestamptz
+)
+to service_role;
 
 select cron.schedule(
   'cleanup-expired-rooms-every-two-hours',

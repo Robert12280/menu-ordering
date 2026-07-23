@@ -3,6 +3,13 @@ import { isIP } from "node:net";
 const DEVICE_COOKIE_NAME = "order_device";
 const DEVICE_COOKIE_LIFETIME_SECONDS = 24 * 60 * 60;
 
+export class RequestIdentityError extends Error {
+  constructor(readonly code: "client_ip_unavailable" | "invalid_client_ip") {
+    super(code);
+    this.name = "RequestIdentityError";
+  }
+}
+
 export async function requestKey(value: string, secret: string) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -19,6 +26,16 @@ export async function requestKey(value: string, secret: string) {
   return Buffer.from(signature).toString("hex");
 }
 
+function hmacKey(secret: string, usages: KeyUsage[]) {
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    usages,
+  );
+}
+
 export function normalizeIpAddress(value: string) {
   const trimmed = value.trim();
   const mappedIpv4 = trimmed.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/iu);
@@ -31,24 +48,29 @@ export function normalizeIpAddress(value: string) {
   if (isIP(trimmed) === 6) {
     return new URL(`http://[${trimmed}]/`).hostname.slice(1, -1).toLowerCase();
   }
-  throw new Error("invalid_ip_address");
+  throw new RequestIdentityError("invalid_client_ip");
 }
 
 export async function resolveClientIp(
-  request: Pick<Request, "headers">,
-  options: {
-    environment: "development" | "test" | "production";
-    socketAddress?: string | null;
-  },
+  trustedHeaderValue: string | null | undefined,
 ) {
-  const candidate =
-    options.environment === "production"
-      ? request.headers.get("x-vercel-forwarded-for")
-      : options.socketAddress;
-  if (!candidate) {
-    throw new Error("client_ip_unavailable");
+  if (!trustedHeaderValue) {
+    throw new RequestIdentityError("client_ip_unavailable");
   }
-  return normalizeIpAddress(candidate);
+
+  for (const token of trustedHeaderValue.split(",")) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+    try {
+      return normalizeIpAddress(trimmed);
+    } catch (error) {
+      if (!(error instanceof RequestIdentityError)) {
+        throw error;
+      }
+    }
+  }
+
+  throw new RequestIdentityError("invalid_client_ip");
 }
 
 function serializeCookie(name: string, value: string, attributes: string[]) {
@@ -87,6 +109,25 @@ async function signDeviceValue(
   return requestKey(`${deviceId}.${expiresAt}`, secret);
 }
 
+async function verifyDeviceSignature(options: {
+  deviceId: string;
+  expiresAt: number;
+  secret: string;
+  signature: string;
+}) {
+  const signatureBytes = Buffer.from(options.signature, "hex");
+  if (signatureBytes.length === 0) {
+    return false;
+  }
+  const key = await hmacKey(options.secret, ["verify"]);
+  return crypto.subtle.verify(
+    "HMAC",
+    key,
+    signatureBytes,
+    new TextEncoder().encode(`${options.deviceId}.${options.expiresAt}`),
+  );
+}
+
 export async function createDeviceCookie(options: {
   secret: string;
   isProduction: boolean;
@@ -95,7 +136,8 @@ export async function createDeviceCookie(options: {
 }) {
   const now = options.now ?? new Date();
   const deviceId = options.deviceId ?? crypto.randomUUID();
-  const expiresAt = Math.floor(now.getTime() / 1000) + DEVICE_COOKIE_LIFETIME_SECONDS;
+  const expiresAt =
+    Math.floor(now.getTime() / 1000) + DEVICE_COOKIE_LIFETIME_SECONDS;
   const signature = await signDeviceValue(deviceId, expiresAt, options.secret);
   const cookieValue = `${deviceId}.${signature}.${expiresAt}`;
 
@@ -126,8 +168,13 @@ export async function readOrCreateDeviceId(options: {
       Number.isFinite(expiresAt) &&
       expiresAt > Math.floor(now.getTime() / 1000)
     ) {
-      const expected = await signDeviceValue(deviceId, expiresAt, options.secret);
-      if (expected === signature) {
+      const verified = await verifyDeviceSignature({
+        deviceId,
+        expiresAt,
+        secret: options.secret,
+        signature,
+      });
+      if (verified) {
         return { deviceId, reusedExisting: true, setCookie: null };
       }
     }

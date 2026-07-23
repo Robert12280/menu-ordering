@@ -5,15 +5,17 @@ import {
   RoomRateLimitError,
 } from "@/features/rooms/server/rooms";
 import { readServerEnv } from "@/lib/env/server";
-import { requestKey, resolveClientIp } from "@/lib/security/request-identity";
+import { RequestIdentityError, requestKey } from "@/lib/security/request-identity";
+import { resolveServerRequestIp } from "@/lib/security/request-ip.server";
 
 export async function POST(request: Request) {
   try {
     const env = readServerEnv();
     const { client, userId } = await ensureAnonymousHostSession();
-    const ipAddress = await resolveClientIp(request, {
-      environment: env.NODE_ENV ?? "development",
-    });
+    const ipAddress = await resolveServerRequestIp(
+      request,
+      env.NODE_ENV ?? "development",
+    );
     const room = await createRoom({
       client,
       ensureSession: false,
@@ -29,6 +31,12 @@ export async function POST(request: Request) {
           status: 429,
           headers: { "Retry-After": String(error.retryAfterSeconds) },
         },
+      );
+    }
+    if (error instanceof RequestIdentityError) {
+      return NextResponse.json(
+        { error: { code: "request_identity_failed" } },
+        { status: 500 },
       );
     }
     return NextResponse.json(

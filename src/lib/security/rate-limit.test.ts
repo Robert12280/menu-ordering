@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  JoinFailureRateLimitExceededError,
+  consumeJoinFailureRateLimit,
   consumeRateLimit,
   fixedWindowStart,
 } from "./rate-limit";
@@ -97,5 +99,51 @@ describe("rate limiting", () => {
       p_window_seconds: 3600,
       p_now: "2026-07-23T12:15:00.000Z",
     });
+  });
+
+  it("consumes join-failure IP and device buckets through one RPC", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: {
+        allowed: true,
+        retryAfterSeconds: 0,
+      },
+      error: null,
+    });
+
+    await expect(
+      consumeJoinFailureRateLimit({
+        ipKey: "ip-key",
+        deviceKey: "device-key",
+        now: new Date("2026-07-23T12:15:00.000Z"),
+        client: { rpc },
+      }),
+    ).resolves.toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+
+    expect(rpc).toHaveBeenCalledWith("consume_join_failure_rate_limit", {
+      p_ip_key_hash: "ip-key",
+      p_device_key_hash: "device-key",
+      p_now: "2026-07-23T12:15:00.000Z",
+    });
+  });
+
+  it("throws a typed error when the atomic join-failure RPC rejects the request", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: {
+        allowed: false,
+        retryAfterSeconds: 271,
+      },
+      error: null,
+    });
+
+    await expect(
+      consumeJoinFailureRateLimit({
+        ipKey: "ip-key",
+        deviceKey: "device-key",
+        client: { rpc },
+      }),
+    ).rejects.toBeInstanceOf(JoinFailureRateLimitExceededError);
   });
 });

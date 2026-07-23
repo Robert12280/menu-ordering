@@ -16,9 +16,8 @@ const { RoomRateLimitError } = vi.hoisted(() => {
   }
   return { RoomRateLimitError: MockRoomRateLimitError };
 });
-const { requestKey, resolveClientIp } = vi.hoisted(() => ({
+const { requestKey } = vi.hoisted(() => ({
   requestKey: vi.fn(),
-  resolveClientIp: vi.fn(),
 }));
 
 vi.mock("@/features/rooms/server/rooms", () => ({
@@ -27,10 +26,15 @@ vi.mock("@/features/rooms/server/rooms", () => ({
   RoomRateLimitError,
 }));
 vi.mock("@/lib/env/server", () => ({ readServerEnv }));
-vi.mock("@/lib/security/request-identity", () => ({
-  requestKey,
-  resolveClientIp,
-}));
+vi.mock("@/lib/security/request-identity", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/security/request-identity")>(
+    "@/lib/security/request-identity",
+  );
+  return {
+    ...actual,
+    requestKey,
+  };
+});
 
 import { POST } from "./route";
 
@@ -41,7 +45,6 @@ describe("POST /api/rooms", () => {
       NODE_ENV: "test",
       RATE_LIMIT_HMAC_SECRET: "rate-limit-secret",
     });
-    resolveClientIp.mockResolvedValue("198.51.100.7");
     ensureAnonymousHostSession.mockResolvedValue({
       client: { kind: "user-client" },
       userId: "host-user-123",
@@ -57,11 +60,13 @@ describe("POST /api/rooms", () => {
     });
 
     const response = await POST(
-      new Request("http://localhost:3000/api/rooms", { method: "POST" }),
+      new Request("http://localhost:3000/api/rooms", {
+        method: "POST",
+        headers: { "x-forwarded-for": "::ffff:198.51.100.7" },
+      }),
     );
 
     expect(response.status).toBe(201);
-    expect(resolveClientIp).toHaveBeenCalledOnce();
     expect(createRoom).toHaveBeenCalledWith({
       client: { kind: "user-client" },
       ensureSession: false,
@@ -77,7 +82,10 @@ describe("POST /api/rooms", () => {
     createRoom.mockRejectedValueOnce(new RoomRateLimitError(173));
 
     const response = await POST(
-      new Request("http://localhost:3000/api/rooms", { method: "POST" }),
+      new Request("http://localhost:3000/api/rooms", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.7" },
+      }),
     );
 
     expect(response.status).toBe(429);
@@ -87,11 +95,34 @@ describe("POST /api/rooms", () => {
     });
   });
 
+  it("ignores spoofed production x-forwarded-for when Vercel's trusted header is absent", async () => {
+    readServerEnv.mockReturnValue({
+      NODE_ENV: "production",
+      RATE_LIMIT_HMAC_SECRET: "rate-limit-secret",
+    });
+
+    const response = await POST(
+      new Request("https://example.com/api/rooms", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.7" },
+      }),
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "request_identity_failed" },
+    });
+    expect(createRoom).not.toHaveBeenCalled();
+  });
+
   it("returns a safe error when room creation fails", async () => {
     createRoom.mockRejectedValue(new Error("secret auth response"));
 
     const response = await POST(
-      new Request("http://localhost:3000/api/rooms", { method: "POST" }),
+      new Request("http://localhost:3000/api/rooms", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.7" },
+      }),
     );
 
     expect(response.status).toBe(500);
