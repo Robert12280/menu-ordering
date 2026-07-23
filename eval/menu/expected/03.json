@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "便當",
+      "items": [
+        {
+          "name": "雞腿便當",
+          "description": "三樣配菜",
+          "basePriceTwd": 125,
+          "optionGroups": []
+        },
+        {
+          "name": "排骨便當",
+          "description": "滷蛋加菜脯",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        },
+        {
+          "name": "鯖魚便當",
+          "description": "季節青菜",
+          "basePriceTwd": 135,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

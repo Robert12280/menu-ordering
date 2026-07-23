@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "甜湯",
+      "items": [
+        {
+          "name": "紅豆湯",
+          "description": "溫熱供應",
+          "basePriceTwd": 55,
+          "optionGroups": []
+        },
+        {
+          "name": "花生湯",
+          "description": "古早味",
+          "basePriceTwd": 60,
+          "optionGroups": []
+        },
+        {
+          "name": "仙草凍",
+          "description": "可加奶球",
+          "basePriceTwd": 50,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Salad 沙拉",
+      "items": [
+        {
+          "name": "Caesar 凱撒雞肉",
+          "description": "romaine and parmesan 蘿蔓起司",
+          "basePriceTwd": 210,
+          "optionGroups": []
+        },
+        {
+          "name": "Citrus Shrimp 柑橘鮮蝦",
+          "description": "orange dressing 柳橙醬",
+          "basePriceTwd": 230,
+          "optionGroups": []
+        },
+        {
+          "name": "Roasted Pumpkin 烤南瓜",
+          "description": "vegan 可全素",
+          "basePriceTwd": 190,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

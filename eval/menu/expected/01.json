@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "主餐",
+      "items": [
+        {
+          "name": "火腿蛋吐司",
+          "description": "附紅茶",
+          "basePriceTwd": 65,
+          "optionGroups": []
+        },
+        {
+          "name": "薯餅蛋餅",
+          "description": "手作餅皮",
+          "basePriceTwd": 70,
+          "optionGroups": []
+        },
+        {
+          "name": "鮪魚三明治",
+          "description": "可做熱壓",
+          "basePriceTwd": 75,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Dessert 甜點",
+      "items": [
+        {
+          "name": "Basque Cheesecake 巴斯克起司",
+          "description": "burnt top 焦香表面",
+          "basePriceTwd": 170,
+          "optionGroups": []
+        },
+        {
+          "name": "Lemon Tart 檸檬塔",
+          "description": "fresh citrus 新鮮檸香",
+          "basePriceTwd": 160,
+          "optionGroups": []
+        },
+        {
+          "name": "Pudding 布丁",
+          "description": "caramel syrup 焦糖醬",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

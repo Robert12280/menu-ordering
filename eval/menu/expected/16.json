@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "熱炒",
+      "items": [
+        {
+          "name": "炒蛤蜊",
+          "description": "九層塔蒜香",
+          "basePriceTwd": 220,
+          "optionGroups": []
+        },
+        {
+          "name": "鹽酥中卷",
+          "description": "椒鹽下酒",
+          "basePriceTwd": 260,
+          "optionGroups": []
+        },
+        {
+          "name": "鳳梨蝦球",
+          "description": "酸甜醬汁",
+          "basePriceTwd": 280,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

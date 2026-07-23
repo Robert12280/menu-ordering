@@ -12,6 +12,8 @@
     "build": "next build",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "eval:menu:generate": "tsx scripts/generate-menu-eval-fixtures.ts",
+    "eval:menu": "tsx scripts/run-menu-eval.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:host": "node scripts/e2e-host-harness.mjs",
@@ -46,7 +48,9 @@
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.2.10",
     "jsdom": "^29.1.1",
+    "sharp": "^0.35.3",
     "supabase": "^2.109.1",
+    "tsx": "^4.23.1",
     "typescript": "<6.1.0",
     "vitest": "^4.1.10"
   },

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Set 套餐",
+      "items": [
+        {
+          "name": "Clam Pot 蛤蜊鍋",
+          "description": "ginger broth 薑絲湯底",
+          "basePriceTwd": 320,
+          "optionGroups": []
+        },
+        {
+          "name": "Fish Pot 鮮魚鍋",
+          "description": "daily catch 當日鮮魚",
+          "basePriceTwd": 360,
+          "optionGroups": []
+        },
+        {
+          "name": "Veg Pot 蔬菜鍋",
+          "description": "light soup 清爽湯頭",
+          "basePriceTwd": 280,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "家常菜",
+      "items": [
+        {
+          "name": "三杯雞",
+          "description": "九層塔足量",
+          "basePriceTwd": 260,
+          "optionGroups": []
+        },
+        {
+          "name": "客家小炒",
+          "description": "豆干魷魚",
+          "basePriceTwd": 240,
+          "optionGroups": []
+        },
+        {
+          "name": "塔香茄子",
+          "description": "白飯良伴",
+          "basePriceTwd": 180,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

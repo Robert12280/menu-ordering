@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Coffee 咖啡",
+      "items": [
+        {
+          "name": "Latte 拿鐵",
+          "description": "single origin blend 單品配方",
+          "basePriceTwd": 140,
+          "optionGroups": []
+        },
+        {
+          "name": "Americano 美式",
+          "description": "hot or iced 冰熱皆可",
+          "basePriceTwd": 110,
+          "optionGroups": []
+        },
+        {
+          "name": "Mocha 摩卡",
+          "description": "dark chocolate 黑巧克力",
+          "basePriceTwd": 150,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Special 漢堡",
+      "items": [
+        {
+          "name": "Double Beef Burger",
+          "description": "手寫加註雙起司",
+          "basePriceTwd": 245,
+          "optionGroups": [
+            {
+              "name": "麵包",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "布里歐",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "全麥",
+                  "priceDeltaTwd": 10
+                }
+              ]
+            },
+            {
+              "name": "加點",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "起司",
+                  "priceDeltaTwd": 20
+                },
+                {
+                  "name": "培根",
+                  "priceDeltaTwd": 25
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Fish Burger",
+          "description": "塔塔醬另放",
+          "basePriceTwd": 215,
+          "optionGroups": [
+            {
+              "name": "醬料",
+              "minSelect": 1,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "塔塔醬",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "辣醬",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Veggie Burger",
+          "description": "可做全素",
+          "basePriceTwd": 205,
+          "optionGroups": [
+            {
+              "name": "配菜",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "薯條",
+                  "priceDeltaTwd": 35
+                },
+                {
+                  "name": "沙拉",
+                  "priceDeltaTwd": 35
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Burgers 漢堡",
+      "items": [
+        {
+          "name": "Cheese Burger",
+          "description": "牛肉與切達",
+          "basePriceTwd": 165,
+          "optionGroups": [
+            {
+              "name": "熟度",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "五分",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "七分",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Chicken Burger",
+          "description": "酥炸雞腿排",
+          "basePriceTwd": 155,
+          "optionGroups": [
+            {
+              "name": "醬料",
+              "minSelect": 1,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "蜂蜜芥末",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "塔塔醬",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Mushroom Burger",
+          "description": "菇菇雙倍",
+          "basePriceTwd": 175,
+          "optionGroups": [
+            {
+              "name": "加點",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "起司",
+                  "priceDeltaTwd": 15
+                },
+                {
+                  "name": "培根",
+                  "priceDeltaTwd": 20
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

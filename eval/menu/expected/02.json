@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "招牌麵食",
+      "items": [
+        {
+          "name": "紅燒牛肉麵",
+          "description": "粗麵",
+          "basePriceTwd": 180,
+          "optionGroups": []
+        },
+        {
+          "name": "麻醬乾麵",
+          "description": "附清湯",
+          "basePriceTwd": 95,
+          "optionGroups": []
+        },
+        {
+          "name": "餛飩湯麵",
+          "description": "韭黃餛飩",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

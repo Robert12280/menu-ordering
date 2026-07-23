@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Brunch 早午餐",
+      "items": [
+        {
+          "name": "Classic Omelet 經典歐姆蛋",
+          "description": "with toast 附吐司",
+          "basePriceTwd": 180,
+          "optionGroups": []
+        },
+        {
+          "name": "Chicken Panini 香煎雞帕尼尼",
+          "description": "served hot 熱壓",
+          "basePriceTwd": 195,
+          "optionGroups": []
+        },
+        {
+          "name": "Fruit Yogurt 水果優格",
+          "description": "house granola 自製穀片",
+          "basePriceTwd": 150,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

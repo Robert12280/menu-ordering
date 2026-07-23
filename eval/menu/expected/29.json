@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Bento 便當",
+      "items": [
+        {
+          "name": "Chicken Bento",
+          "description": "青菜可換滷蛋",
+          "basePriceTwd": 150,
+          "optionGroups": [
+            {
+              "name": "主菜份量",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "標準",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "加肉",
+                  "priceDeltaTwd": 30
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Pork Bento",
+          "description": "可選兩樣配菜",
+          "basePriceTwd": 145,
+          "optionGroups": [
+            {
+              "name": "配菜",
+              "minSelect": 2,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "高麗菜",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "豆干",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "滷蛋",
+                  "priceDeltaTwd": 10
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Tofu Bento",
+          "description": "蛋奶素可",
+          "basePriceTwd": 135,
+          "optionGroups": [
+            {
+              "name": "加購",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "味噌湯",
+                  "priceDeltaTwd": 25
+                },
+                {
+                  "name": "小菜",
+                  "priceDeltaTwd": 20
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

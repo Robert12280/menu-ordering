@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Noodles 麵食",
+      "items": [
+        {
+          "name": "Dan Dan Noodle",
+          "description": "椒麻香",
+          "basePriceTwd": 145,
+          "optionGroups": [
+            {
+              "name": "麵體",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "細麵",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "寬麵",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Beef Soup Noodle",
+          "description": "清燉湯頭",
+          "basePriceTwd": 185,
+          "optionGroups": [
+            {
+              "name": "加料",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "牛筋",
+                  "priceDeltaTwd": 35
+                },
+                {
+                  "name": "牛肚",
+                  "priceDeltaTwd": 35
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Sesame Cold Noodle",
+          "description": "夏季限定",
+          "basePriceTwd": 130,
+          "optionGroups": [
+            {
+              "name": "配菜",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "小黃瓜",
+                  "priceDeltaTwd": 10
+                },
+                {
+                  "name": "溏心蛋",
+                  "priceDeltaTwd": 20
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

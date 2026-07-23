@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Tea 飲料",
+      "items": [
+        {
+          "name": "Oolong Latte",
+          "description": "手寫燕麥奶可加價",
+          "basePriceTwd": 75,
+          "optionGroups": [
+            {
+              "name": "奶類",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "鮮奶",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "燕麥奶",
+                  "priceDeltaTwd": 15
+                }
+              ]
+            },
+            {
+              "name": "甜度",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "微糖",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "半糖",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Brown Sugar Milk",
+          "description": "波霸固定",
+          "basePriceTwd": 85,
+          "optionGroups": [
+            {
+              "name": "冰量",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "去冰",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "少冰",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Grapefruit Green",
+          "description": "果肉可調整",
+          "basePriceTwd": 80,
+          "optionGroups": [
+            {
+              "name": "加料",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "蘆薈",
+                  "priceDeltaTwd": 10
+                },
+                {
+                  "name": "愛玉",
+                  "priceDeltaTwd": 10
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

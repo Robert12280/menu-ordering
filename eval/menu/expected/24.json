@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Fruit 水果",
+      "items": [
+        {
+          "name": "Watermelon 西瓜盒",
+          "description": "iced 冰鎮",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        },
+        {
+          "name": "Pineapple 鳳梨盒",
+          "description": "sweet 金鑽",
+          "basePriceTwd": 130,
+          "optionGroups": []
+        },
+        {
+          "name": "Guava 芭樂盒",
+          "description": "with plum powder 梅粉",
+          "basePriceTwd": 110,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

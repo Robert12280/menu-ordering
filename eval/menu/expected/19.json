@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "湯品",
+      "items": [
+        {
+          "name": "剝皮辣椒雞湯",
+          "description": "小盅",
+          "basePriceTwd": 110,
+          "optionGroups": []
+        },
+        {
+          "name": "蓮藕排骨湯",
+          "description": "清甜",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        },
+        {
+          "name": "竹筍蛤蜊湯",
+          "description": "每日限量",
+          "basePriceTwd": 130,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

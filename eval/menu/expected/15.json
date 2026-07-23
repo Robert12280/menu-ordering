@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Toast 吐司",
+      "items": [
+        {
+          "name": "Ham Toast",
+          "description": "厚片奶油",
+          "basePriceTwd": 60,
+          "optionGroups": [
+            {
+              "name": "切邊",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "保留",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "去邊",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Egg Toast",
+          "description": "半熟蛋",
+          "basePriceTwd": 55,
+          "optionGroups": [
+            {
+              "name": "醬料",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "美乃滋",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "辣醬",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Peanut Toast",
+          "description": "花生顆粒",
+          "basePriceTwd": 50,
+          "optionGroups": [
+            {
+              "name": "加價",
+              "minSelect": 0,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "起司",
+                  "priceDeltaTwd": 15
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

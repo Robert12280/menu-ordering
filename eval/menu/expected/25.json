@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Soup 濃湯",
+      "items": [
+        {
+          "name": "Corn Soup 玉米濃湯",
+          "description": "crispy toast 麵包丁",
+          "basePriceTwd": 90,
+          "optionGroups": []
+        },
+        {
+          "name": "Mushroom Soup 蘑菇濃湯",
+          "description": "fresh cream 鮮奶油",
+          "basePriceTwd": 95,
+          "optionGroups": []
+        },
+        {
+          "name": "Pumpkin Soup 南瓜濃湯",
+          "description": "roasted seeds 烤南瓜子",
+          "basePriceTwd": 100,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

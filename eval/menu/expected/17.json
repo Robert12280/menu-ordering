@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "刨冰",
+      "items": [
+        {
+          "name": "紅豆牛奶冰",
+          "description": "煉乳加倍",
+          "basePriceTwd": 85,
+          "optionGroups": []
+        },
+        {
+          "name": "芒果雪花冰",
+          "description": "季節限定",
+          "basePriceTwd": 140,
+          "optionGroups": []
+        },
+        {
+          "name": "花生粉圓冰",
+          "description": "古早黑糖",
+          "basePriceTwd": 90,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Pasta 義麵",
+      "items": [
+        {
+          "name": "Cream Chicken Pasta",
+          "description": "手寫去洋蔥可註記",
+          "basePriceTwd": 265,
+          "optionGroups": [
+            {
+              "name": "麵種",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "直麵",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "筆管麵",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            },
+            {
+              "name": "加料",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "溏心蛋",
+                  "priceDeltaTwd": 25
+                },
+                {
+                  "name": "培根",
+                  "priceDeltaTwd": 30
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Pesto Shrimp Pasta",
+          "description": "青醬鮮蝦",
+          "basePriceTwd": 295,
+          "optionGroups": [
+            {
+              "name": "辣度",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "不辣",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "微辣",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Tomato Veg Pasta",
+          "description": "可全素",
+          "basePriceTwd": 240,
+          "optionGroups": [
+            {
+              "name": "套餐",
+              "minSelect": 0,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "附湯",
+                  "priceDeltaTwd": 40
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

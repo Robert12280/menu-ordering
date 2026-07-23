@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Drinks 飲品",
+      "items": [
+        {
+          "name": "Black Tea",
+          "description": "阿薩姆茶底",
+          "basePriceTwd": 45,
+          "optionGroups": [
+            {
+              "name": "甜度",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "無糖",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "半糖",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "全糖",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Milk Tea",
+          "description": "奶精經典",
+          "basePriceTwd": 55,
+          "optionGroups": [
+            {
+              "name": "加料",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "珍珠",
+                  "priceDeltaTwd": 10
+                },
+                {
+                  "name": "椰果",
+                  "priceDeltaTwd": 10
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Lemon Green",
+          "description": "檸檬現榨",
+          "basePriceTwd": 60,
+          "optionGroups": [
+            {
+              "name": "冰量",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "去冰",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "少冰",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "正常冰",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

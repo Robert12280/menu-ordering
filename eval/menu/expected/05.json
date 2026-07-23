@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "鍋物",
+      "items": [
+        {
+          "name": "原味豬肉鍋",
+          "description": "附白飯",
+          "basePriceTwd": 220,
+          "optionGroups": []
+        },
+        {
+          "name": "麻辣牛肉鍋",
+          "description": "小辣固定",
+          "basePriceTwd": 250,
+          "optionGroups": []
+        },
+        {
+          "name": "鮮蔬豆腐鍋",
+          "description": "可做蛋奶素",
+          "basePriceTwd": 210,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

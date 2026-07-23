@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "串烤",
+      "items": [
+        {
+          "name": "鹽烤雞翅",
+          "description": "兩節一份",
+          "basePriceTwd": 90,
+          "optionGroups": []
+        },
+        {
+          "name": "醬烤米血",
+          "description": "刷特製醬",
+          "basePriceTwd": 45,
+          "optionGroups": []
+        },
+        {
+          "name": "明太子山藥",
+          "description": "炙燒",
+          "basePriceTwd": 120,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

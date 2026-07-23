@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Rice Bowls 丼飯",
+      "items": [
+        {
+          "name": "Pork Bowl",
+          "description": "洋蔥燒肉",
+          "basePriceTwd": 160,
+          "optionGroups": [
+            {
+              "name": "飯量",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "小盛",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "大盛",
+                  "priceDeltaTwd": 20
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Curry Bowl",
+          "description": "濃厚日式咖哩",
+          "basePriceTwd": 170,
+          "optionGroups": [
+            {
+              "name": "辣度",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "不辣",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "小辣",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "中辣",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Tofu Bowl",
+          "description": "豆腐時蔬",
+          "basePriceTwd": 150,
+          "optionGroups": [
+            {
+              "name": "加點",
+              "minSelect": 0,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "溫泉蛋",
+                  "priceDeltaTwd": 20
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

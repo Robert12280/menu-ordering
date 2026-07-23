@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Grill 炭烤",
+      "items": [
+        {
+          "name": "Pork Skewer 豬肉串",
+          "description": "sweet soy 甜醬",
+          "basePriceTwd": 55,
+          "optionGroups": []
+        },
+        {
+          "name": "Beef Skewer 牛肉串",
+          "description": "pepper salt 胡椒鹽",
+          "basePriceTwd": 65,
+          "optionGroups": []
+        },
+        {
+          "name": "Corn 香烤玉米",
+          "description": "charred glaze 焦香刷醬",
+          "basePriceTwd": 70,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

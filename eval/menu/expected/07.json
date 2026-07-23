@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Pasta 義大利麵",
+      "items": [
+        {
+          "name": "Cream Bacon 奶油培根",
+          "description": "spaghetti 直麵",
+          "basePriceTwd": 240,
+          "optionGroups": []
+        },
+        {
+          "name": "Pesto Chicken 青醬嫩雞",
+          "description": "basil rich 羅勒香",
+          "basePriceTwd": 250,
+          "optionGroups": []
+        },
+        {
+          "name": "Seafood Marinara 海鮮紅醬",
+          "description": "shrimp and squid 鮮蝦花枝",
+          "basePriceTwd": 280,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

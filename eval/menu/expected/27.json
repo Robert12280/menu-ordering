@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Pizza 披薩",
+      "items": [
+        {
+          "name": "Margherita",
+          "description": "番茄羅勒",
+          "basePriceTwd": 280,
+          "optionGroups": [
+            {
+              "name": "尺寸",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "9吋",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "12吋",
+                  "priceDeltaTwd": 80
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Pepperoni",
+          "description": "手寫加辣粉",
+          "basePriceTwd": 320,
+          "optionGroups": [
+            {
+              "name": "追加",
+              "minSelect": 0,
+              "maxSelect": 2,
+              "options": [
+                {
+                  "name": "起司",
+                  "priceDeltaTwd": 30
+                },
+                {
+                  "name": "辣椒",
+                  "priceDeltaTwd": 15
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Mushroom White",
+          "description": "白醬蘑菇",
+          "basePriceTwd": 310,
+          "optionGroups": [
+            {
+              "name": "切片",
+              "minSelect": 1,
+              "maxSelect": 1,
+              "options": [
+                {
+                  "name": "6片",
+                  "priceDeltaTwd": 0
+                },
+                {
+                  "name": "8片",
+                  "priceDeltaTwd": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

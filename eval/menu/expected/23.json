@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "categories": [
+    {
+      "name": "Beer 啤酒",
+      "items": [
+        {
+          "name": "Amber Ale 琥珀艾爾",
+          "description": "malty 麥香",
+          "basePriceTwd": 180,
+          "optionGroups": []
+        },
+        {
+          "name": "Pale Ale 淡色艾爾",
+          "description": "citrus hop 柑橘酒花",
+          "basePriceTwd": 180,
+          "optionGroups": []
+        },
+        {
+          "name": "Stout 黑啤",
+          "description": "coffee note 咖啡尾韻",
+          "basePriceTwd": 190,
+          "optionGroups": []
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}
