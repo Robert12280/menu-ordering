@@ -6,6 +6,7 @@ import {
   broadcastRoomChange,
   type RoomChangeBroadcaster,
 } from "@/features/realtime/server/broadcast-room-change";
+import { safeLogger } from "@/lib/observability/safe-logger";
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
 
 const ROOM_CODE_PATTERN = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u;
@@ -160,7 +161,19 @@ export async function joinRoom(
       currentUser = signedIn.data.user;
     }
   } catch (error) {
-    if (error instanceof JoinRoomError) throw error;
+    if (error instanceof JoinRoomError) {
+      if (error.code === "auth_failed") {
+        safeLogger.error("join_room_auth_failed", {
+          errorCode: "auth_failed",
+          status: "failed",
+        });
+      }
+      throw error;
+    }
+    safeLogger.error("join_room_auth_failed", {
+      errorCode: "auth_failed",
+      status: "failed",
+    });
     throw new JoinRoomError("auth_failed");
   }
   if (!currentUser) throw new JoinRoomError("auth_failed");
@@ -174,9 +187,20 @@ export async function joinRoom(
       p_room_code: credential.roomCode,
     });
   } catch {
+    safeLogger.error("join_room_rpc_failed", {
+      errorCode: "join_failed",
+      status: "failed",
+    });
     throw new JoinRoomError("join_failed");
   }
-  if (rpcResult.error) throw mapRpcError(rpcResult.error);
+  if (rpcResult.error) {
+    const mapped = mapRpcError(rpcResult.error);
+    safeLogger.error("join_room_rpc_failed", {
+      errorCode: mapped.code,
+      status: "failed",
+    });
+    throw mapped;
+  }
 
   const row = Array.isArray(rpcResult.data)
     ? (rpcResult.data[0] as JoinRoomRpcRow | undefined)

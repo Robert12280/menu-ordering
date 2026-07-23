@@ -5,6 +5,7 @@ import {
   type CleanupDatabaseAdapter,
   type CleanupStorageAdapter,
 } from "./index";
+import { safeLogger } from "../../../src/lib/observability/safe-logger";
 
 const SECRET = "cleanup-secret";
 
@@ -35,6 +36,8 @@ function storage(listPages: Array<Array<{ name: string }>>) {
 }
 
 describe("cleanup-expired-rooms Edge function", () => {
+  const loggerError = vi.spyOn(safeLogger, "error").mockImplementation(() => undefined);
+
   it("lists relative storage names with the room prefix and removes via the bucket endpoint", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -207,6 +210,11 @@ describe("cleanup-expired-rooms Edge function", () => {
       deleted: 1,
       retried: 0,
       failed: 1,
+    });
+    expect(loggerError).toHaveBeenCalledWith("cleanup_room_failed", {
+      roomId: "room-3",
+      errorCode: "cleanup_room_failed",
+      status: "failed",
     });
   });
 });

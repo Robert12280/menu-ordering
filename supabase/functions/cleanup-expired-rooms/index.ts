@@ -1,3 +1,5 @@
+import { safeLogger } from "../../../src/lib/observability/safe-logger";
+
 export interface CleanupClaim {
   roomId: string;
   claimToken: string;
@@ -81,6 +83,10 @@ export async function handleCleanupExpiredRoomsRequest(
   try {
     claims = await dependencies.database.claimExpiredRooms(50);
   } catch {
+    safeLogger.error("cleanup_claim_failed", {
+      errorCode: "cleanup_claim_failed",
+      status: "failed",
+    });
     return Response.json(
       { claimed: 0, deleted: 0, retried: 0, failed: 0 },
       { status: 503 },
@@ -117,6 +123,11 @@ export async function handleCleanupExpiredRoomsRequest(
         counts.retried += 1;
       }
     } catch {
+      safeLogger.error("cleanup_room_failed", {
+        roomId: claim.roomId,
+        errorCode: "cleanup_room_failed",
+        status: "failed",
+      });
       counts.failed += 1;
     }
   }

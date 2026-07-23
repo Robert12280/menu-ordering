@@ -4,6 +4,7 @@ import {
   broadcastRoomChange,
   type RoomChangeBroadcast,
 } from "@/features/realtime/server/broadcast-room-change";
+import { safeLogger } from "@/lib/observability/safe-logger";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
@@ -138,14 +139,34 @@ export async function correctOpenMenu(
       p_confirm_affected_line_ids: command.confirmAffectedLineIds ?? [],
     });
   } catch (error) {
+    safeLogger.error("correct_open_menu_failed", {
+      roomId: command.roomId,
+      errorCode: "correction_failed",
+      status: "failed",
+    });
     throw new CorrectOpenMenuError("correction_failed", undefined, {
       cause: error,
     });
   }
-  if (result.error) throw rpcError(result.error);
+  if (result.error) {
+    const mapped = rpcError(result.error);
+    safeLogger.error("correct_open_menu_failed", {
+      roomId: command.roomId,
+      errorCode: mapped.code,
+      status: "failed",
+    });
+    throw mapped;
+  }
 
   const parsed = correctionResultSchema.safeParse(result.data);
-  if (!parsed.success) throw new CorrectOpenMenuError("correction_failed");
+  if (!parsed.success) {
+    safeLogger.error("correct_open_menu_failed", {
+      roomId: command.roomId,
+      errorCode: "correction_failed",
+      status: "failed",
+    });
+    throw new CorrectOpenMenuError("correction_failed");
+  }
   if (parsed.data.outcome === "confirmation_required") {
     throw new CorrectOpenMenuError(
       "confirmation_required",

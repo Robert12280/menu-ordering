@@ -1,4 +1,5 @@
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
+import { safeLogger } from "@/lib/observability/safe-logger";
 
 interface ConsumeRateLimitRpcResponse {
   allowed: boolean;
@@ -75,7 +76,11 @@ export async function consumeRateLimit(options: {
   });
 
   if (error) {
-    throw new Error(error.message ?? "rate_limit_failed");
+    safeLogger.error("rate_limit_rpc_failed", {
+      errorCode: "rate_limit_failed",
+      status: "failed",
+    });
+    throw new Error("rate_limit_failed");
   }
 
   const parsed = Array.isArray(data)

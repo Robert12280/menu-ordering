@@ -9,6 +9,7 @@ import {
   validateSourceImage,
 } from "@/features/menu/domain/image-policy";
 import { enqueueRecognition } from "@/features/menu/server/jobs";
+import { safeLogger } from "@/lib/observability/safe-logger";
 import {
   createServiceRoleSupabaseClient,
   createUserScopedSupabaseClient,
@@ -230,6 +231,11 @@ export async function POST(request: Request, context: RouteContext) {
         imageId,
       );
       if (cleanup.error) {
+        safeLogger.error("menu_image_cleanup_failed", {
+          roomId,
+          errorCode: "upload_cleanup_failed",
+          status: "failed",
+        });
         return errorResponse("upload_cleanup_failed", 500);
       }
       return errorResponse("upload_signing_failed", 500);

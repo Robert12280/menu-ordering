@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const clientFactories = vi.hoisted(() => ({
   createUserScopedSupabaseClient: vi.fn(),
 }));
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
 vi.mock("@/lib/supabase/server", () => clientFactories);
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 
 import { joinRoom, JoinRoomError } from "./join-room";
 
@@ -171,6 +178,10 @@ describe("joinRoom", () => {
     await expect(result).rejects.not.toThrow(/sensitive auth detail/u);
     expect(signInAnonymously).toHaveBeenCalledOnce();
     expect(rpc).not.toHaveBeenCalled();
+    expect(safeLogger.error).toHaveBeenCalledWith("join_room_auth_failed", {
+      errorCode: "auth_failed",
+      status: "failed",
+    });
   });
 
   it.each([
@@ -225,6 +236,10 @@ describe("joinRoom", () => {
 
     await expect(result).rejects.toEqual(new JoinRoomError("join_failed"));
     await expect(result).rejects.not.toThrow(/database|0123456789abcdef/u);
+    expect(safeLogger.error).toHaveBeenCalledWith("join_room_rpc_failed", {
+      errorCode: "join_failed",
+      status: "failed",
+    });
   });
 
   it("uses one request-scoped client for authentication and the RPC", async () => {

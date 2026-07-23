@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RecognizedMenu } from "../../../../shared/menu/recognition-contract";
 import { RecognitionProviderError } from "./openai-extractor";
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 import {
   createRecognitionJobProcessor,
   mergeRecognizedPages,
@@ -120,6 +128,15 @@ describe("processRecognitionJob", () => {
       failureReason: "provider_unavailable",
       mergedDraft: null,
     });
+    expect(safeLogger.error).toHaveBeenCalledWith(
+      "recognition_job_failed",
+      {
+        jobId: JOB_ID,
+        attempt: 1,
+        errorCode: "provider_unavailable",
+        status: "retryable",
+      },
+    );
   });
 
   it("makes the third retryable provider failure terminal", async () => {

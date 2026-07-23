@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { createUserScopedSupabaseClient } = vi.hoisted(() => ({
   createUserScopedSupabaseClient: vi.fn(),
 }));
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
 vi.mock("@/lib/supabase/server", () => ({ createUserScopedSupabaseClient }));
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 
 import { LockRoomError, lockRoom } from "./lock-room";
 
@@ -125,6 +132,11 @@ describe("lockRoom", () => {
     await expect(
       lockRoom({ roomId: ROOM_ID, expectedVersion: 7 }),
     ).rejects.toEqual(new LockRoomError(code));
+    expect(safeLogger.error).toHaveBeenCalledWith("lock_room_failed", {
+      roomId: ROOM_ID,
+      errorCode: code,
+      status: "failed",
+    });
   });
 
   it("rejects an unauthenticated caller before attempting to lock", async () => {
@@ -145,5 +157,10 @@ describe("lockRoom", () => {
     await expect(
       lockRoom({ roomId: ROOM_ID, expectedVersion: 7 }),
     ).rejects.toEqual(new LockRoomError("invalid_snapshot"));
+    expect(safeLogger.error).toHaveBeenCalledWith("lock_room_invalid_snapshot", {
+      roomId: ROOM_ID,
+      errorCode: "invalid_snapshot",
+      status: "failed",
+    });
   });
 });

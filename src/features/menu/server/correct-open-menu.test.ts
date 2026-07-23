@@ -4,10 +4,17 @@ import type { MenuDraftCategory } from "../domain/menu-draft";
 const { createServiceRoleSupabaseClient } = vi.hoisted(() => ({
   createServiceRoleSupabaseClient: vi.fn(),
 }));
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
 vi.mock("@/lib/supabase/server", () => ({
   createServiceRoleSupabaseClient,
 }));
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 
 import {
   broadcastRoomCorrection,
@@ -196,5 +203,10 @@ describe("correctOpenMenu", () => {
       }),
     ).rejects.toEqual(new CorrectOpenMenuError(code));
     expect(broadcast).not.toHaveBeenCalled();
+    expect(safeLogger.error).toHaveBeenCalledWith("correct_open_menu_failed", {
+      roomId: ROOM_ID,
+      errorCode: code,
+      status: "failed",
+    });
   });
 });

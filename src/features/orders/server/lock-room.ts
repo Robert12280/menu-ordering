@@ -7,6 +7,7 @@ import {
   broadcastRoomChange,
   type RoomChangeBroadcaster,
 } from "@/features/realtime/server/broadcast-room-change";
+import { safeLogger } from "@/lib/observability/safe-logger";
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
 
 export type LockRoomErrorCode =
@@ -62,20 +63,43 @@ export async function lockRoom(
       p_expected_version: input.expectedVersion,
     });
   } catch (error) {
+    safeLogger.error("lock_room_failed", {
+      roomId: input.roomId,
+      errorCode: "lock_failed",
+      status: "failed",
+    });
     throw new LockRoomError("lock_failed", { cause: error });
   }
-  if (result.error) throw mapRpcError(result.error);
+  if (result.error) {
+    const mapped = mapRpcError(result.error);
+    safeLogger.error("lock_room_failed", {
+      roomId: input.roomId,
+      errorCode: mapped.code,
+      status: "failed",
+    });
+    throw mapped;
+  }
 
   let document;
   try {
     document = parseRoomSnapshotDocument(result.data);
   } catch (error) {
     if (error instanceof RoomSnapshotError) {
+      safeLogger.error("lock_room_invalid_snapshot", {
+        roomId: input.roomId,
+        errorCode: "invalid_snapshot",
+        status: "failed",
+      });
       throw new LockRoomError("invalid_snapshot", { cause: error });
     }
     throw error;
   }
   if (document.snapshot.status !== "locked" || !document.lockedAt) {
+    safeLogger.error("lock_room_invalid_snapshot", {
+      roomId: input.roomId,
+      errorCode: "invalid_snapshot",
+      status: "failed",
+    });
     throw new LockRoomError("invalid_snapshot");
   }
 

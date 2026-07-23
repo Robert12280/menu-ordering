@@ -4,6 +4,7 @@ import {
   type RecognizedMenu,
 } from "../../../../shared/menu/recognition-contract";
 import { readServerEnv } from "@/lib/env/server";
+import { safeLogger } from "@/lib/observability/safe-logger";
 import { createServiceRoleSupabaseClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 import type { VisionMenuExtractor } from "./extractor";
@@ -349,6 +350,12 @@ export function createRecognitionJobProcessor(dependencies: {
       return { outcome: accepted ? "completed" : "retryable" };
     } catch (error) {
       if (!(error instanceof RecognitionProviderError)) throw error;
+      safeLogger.error("recognition_job_failed", {
+        jobId: job.jobId,
+        attempt: job.attemptCount + 1,
+        errorCode: error.code,
+        status: error.retryable ? "retryable" : "failed",
+      });
 
       const willBeTerminal = !error.retryable || job.attemptCount + 1 >= 3;
       const mergedDraft = willBeTerminal

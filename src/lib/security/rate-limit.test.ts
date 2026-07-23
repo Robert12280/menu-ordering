@@ -1,4 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 import {
   JoinFailureRateLimitExceededError,
   consumeJoinFailureRateLimit,
@@ -145,5 +153,28 @@ describe("rate limiting", () => {
         client: { rpc },
       }),
     ).rejects.toBeInstanceOf(JoinFailureRateLimitExceededError);
+  });
+
+  it("logs only a fixed code when the rate-limit RPC itself fails", async () => {
+    const leaked = "Bearer secret-token";
+    const rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: { message: `backend said ${leaked}` },
+    });
+
+    await expect(
+      consumeRateLimit({
+        scope: "create:user",
+        key: "host-key",
+        limit: 5,
+        windowSeconds: 3600,
+        client: { rpc },
+      }),
+    ).rejects.toThrow("rate_limit_failed");
+
+    expect(safeLogger.error).toHaveBeenCalledWith("rate_limit_rpc_failed", {
+      errorCode: "rate_limit_failed",
+      status: "failed",
+    });
   });
 });

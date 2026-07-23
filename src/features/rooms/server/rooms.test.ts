@@ -57,7 +57,12 @@ describe("createRoom", () => {
     createUserScopedSupabaseClient.mockResolvedValue({
       auth: {
         getSession: vi.fn().mockResolvedValue({
-          data: { session: { access_token: "existing-token" } },
+          data: {
+            session: {
+              access_token: "existing-token",
+              user: { id: "existing-host-id" },
+            },
+          },
           error: null,
         }),
         signInAnonymously,

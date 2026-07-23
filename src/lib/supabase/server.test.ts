@@ -32,6 +32,7 @@ describe("server Supabase clients", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "publishable-key");
     vi.stubEnv("SUPABASE_SECRET_KEY", "secret-key");
+    vi.stubEnv("RATE_LIMIT_HMAC_SECRET", "rate-limit-secret");
     vi.stubEnv("OPENAI_API_KEY", "openai-key");
     vi.stubEnv("APP_INTERNAL_URL", "http://127.0.0.1:3000");
     vi.stubEnv("RECOGNITION_WORKER_SECRET", "worker-secret");

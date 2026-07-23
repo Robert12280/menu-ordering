@@ -10,12 +10,19 @@ const {
     createUserScopedSupabaseClient: vi.fn(),
     enqueueRecognition: vi.fn(),
   }));
+const { safeLogger } = vi.hoisted(() => ({
+  safeLogger: {
+    info: vi.fn(),
+    error: vi.fn(),
+  },
+}));
 
 vi.mock("@/lib/supabase/server", () => ({
   createServiceRoleSupabaseClient,
   createUserScopedSupabaseClient,
 }));
 vi.mock("@/features/menu/server/jobs", () => ({ enqueueRecognition }));
+vi.mock("@/lib/observability/safe-logger", () => ({ safeLogger }));
 
 import { POST } from "./route";
 
@@ -605,6 +612,33 @@ describe("POST /api/rooms/:roomId/images", () => {
     expect(retryResponse.status).toBe(200);
     await expect(retryResponse.json()).resolves.toEqual({ aborted: true });
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs only stable upload cleanup metadata when abort cleanup fails", async () => {
+    createSignedUploadUrl.mockResolvedValue({
+      data: null,
+      error: { message: "signed URL failed" },
+    });
+    remove.mockResolvedValue({
+      data: null,
+      error: {
+        message: `storage cleanup leaked ${ROOM_ID}/${IMAGE_ID}`,
+        status: 500,
+        statusCode: "boom",
+      },
+    });
+
+    const response = await POST(request(prepareBody), context());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "upload_cleanup_failed" },
+    });
+    expect(safeLogger.error).toHaveBeenCalledWith("menu_image_cleanup_failed", {
+      roomId: ROOM_ID,
+      errorCode: "upload_cleanup_failed",
+      status: "failed",
+    });
   });
 
   it("treats removal of an already-missing object as successful cleanup", async () => {
