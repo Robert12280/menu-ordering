@@ -2,7 +2,7 @@
 
 - Status: complete
 - Scope: safe allowlist logger, sanitized server logging call sites, production security headers/CSP, privacy disclosure page, env example updates
-- Commit: pending in enclosing commit `feat: harden privacy and server logging`
+- Commit: `e2e5d54e7cf4ac94149c52d961694c87b3a8b822` (`feat: harden privacy and server logging`)
 
 ## Files
 
