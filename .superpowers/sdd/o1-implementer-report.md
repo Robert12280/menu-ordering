@@ -6,7 +6,7 @@ COMPLETE
 
 ## Commits
 
-- `TBD_AFTER_COMMIT`
+- `81cb9a12efb7285b7785fc59b3a389c61d22d9b5` — `feat: delete expired room data`
 
 ## Inherited RED
 
