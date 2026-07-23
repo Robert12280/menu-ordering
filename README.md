@@ -37,6 +37,7 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<本機 publishable 或 anon key>
 SUPABASE_SECRET_KEY=<本機 secret 或 service-role key>
 APP_INTERNAL_URL=http://127.0.0.1:3000
 RECOGNITION_WORKER_SECRET=<自行產生且只供本機使用的隨機字串>
+CLEANUP_CRON_SECRET=<自行產生且只供 cleanup cron / 手動修復使用的隨機字串>
 MENU_EXTRACTOR=fake
 ```
 
@@ -67,6 +68,7 @@ npm run supabase -- db reset
 ```dotenv
 APP_INTERNAL_URL=http://host.docker.internal:3000
 RECOGNITION_WORKER_SECRET=<必須與 .env.local 相同>
+CLEANUP_CRON_SECRET=<必須與 .env.local 相同>
 ```
 
 分別在兩個終端機啟動 Edge Function 與 Next.js：
@@ -80,6 +82,14 @@ npm run dev -- --hostname 0.0.0.0
 ```
 
 接著開啟 `http://127.0.0.1:3000`。
+
+## 保留與清理
+
+- 房間資料會在鎖房後 24 小時，或 draft / recognizing / reviewing / open 房間最後活動後 24 小時到期。
+- 到期房間最晚會在到期後 2 小時內由 `cleanup-expired-rooms` Edge Function 清除 PostgreSQL 與 `menu-images` bucket 內容。
+- 如需營運手動補跑，可用與 Cron 相同的 `CLEANUP_CRON_SECRET` 呼叫 `POST /functions/v1/cleanup-expired-rooms`。
+- OpenAI 請求固定使用 `store: false`；本系統自己的房間資料與圖片遵守上述 24 小時清除。
+- OpenAI 預設濫用監控內容仍可能保留最長 30 天；若部署帳戶已核准 Zero Data Retention，正式環境應啟用該控制。
 
 ## 測試與品質檢查
 

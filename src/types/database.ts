@@ -654,6 +654,8 @@ export type Database = {
           last_activity_at: string
           locked_at: string | null
           menu_version: number
+          retention_claim_token: string | null
+          retention_claimed_at: string | null
           status: Database["public"]["Enums"]["room_status"]
           updated_at: string
           version: number
@@ -669,6 +671,8 @@ export type Database = {
           last_activity_at?: string
           locked_at?: string | null
           menu_version?: number
+          retention_claim_token?: string | null
+          retention_claimed_at?: string | null
           status?: Database["public"]["Enums"]["room_status"]
           updated_at?: string
           version?: number
@@ -684,6 +688,8 @@ export type Database = {
           last_activity_at?: string
           locked_at?: string | null
           menu_version?: number
+          retention_claim_token?: string | null
+          retention_claimed_at?: string | null
           status?: Database["public"]["Enums"]["room_status"]
           updated_at?: string
           version?: number
@@ -706,6 +712,15 @@ export type Database = {
           p_room_id: string
         }
         Returns: undefined
+      }
+      claim_expired_rooms: {
+        Args: { p_batch_size: number; p_now?: string }
+        Returns: {
+          claim_token: string
+          room_id: string
+          status: Database["public"]["Enums"]["room_status"]
+          storage_prefix: string
+        }[]
       }
       claim_recognition_job: {
         Args: { p_job_id: string }
@@ -780,14 +795,15 @@ export type Database = {
         }
         Returns: string
       }
+      finalize_expired_room: {
+        Args: { p_claim_token: string; p_room_id: string }
+        Returns: boolean
+      }
       get_published_menu_snapshot: {
         Args: { p_room_id: string }
         Returns: Json
       }
-      is_realtime_topic_member: {
-        Args: { p_topic: string }
-        Returns: boolean
-      }
+      is_realtime_topic_member: { Args: { p_topic: string }; Returns: boolean }
       is_room_host: { Args: { p_room_id: string }; Returns: boolean }
       is_room_member: { Args: { p_room_id: string }; Returns: boolean }
       join_room: {
@@ -1024,3 +1040,4 @@ export const Constants = {
     },
   },
 } as const
+

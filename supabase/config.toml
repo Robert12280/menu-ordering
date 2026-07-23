@@ -153,6 +153,10 @@ max_indexes = 5
 enabled = true
 verify_jwt = false
 
+[functions.cleanup-expired-rooms]
+enabled = true
+verify_jwt = false
+
 # Vector Buckets is available to Supabase Pro plan.
 # [storage.vector.buckets.documents-openai]
 
