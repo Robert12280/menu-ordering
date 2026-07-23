@@ -72,7 +72,7 @@
 ## Reviewer Follow-up 2026-07-23
 
 - Scope: harden `safeLogger` against allowlisted accessor getters and Proxy trap failures without changing the exact output contract
-- Fix commit: pending
+- Fix commit: `279061220586e1124c679e1b27b1625a5fe3b6ab` (`fix: harden safe logger traps`)
 
 ### RED Evidence
 
