@@ -65,3 +65,14 @@ COMPLETE
 
 - `npm run supabase -- gen types typescript --local > src/types/database.ts` 在此環境會同時遭遇兩個非產品問題：`~/.supabase` telemetry 寫入需要升權，以及 npm script banner 會污染重導出的型別檔；之後若重跑，應沿用過濾輸出的版本。
 - CodeGraph MCP 目前解析到主 repo 而非此 worktree；本次已依 brief 改用直接檔案讀取，不影響交付。
+
+## Follow-up Fix
+
+- 問題：pre-review 以 `git diff --check 0585e12..c2aaccf` 指出 `src/types/database.ts:1043: new blank line at EOF.`
+- 修正：移除 `src/types/database.ts` EOF 多餘空白行，不更動其他行為。
+- 驗證：
+  - `npm run typecheck`
+    - PASS。
+  - `git diff --check 0585e12..HEAD`
+    - 在修正尚未提交前仍指向舊 `HEAD`，因此先回報同一錯誤；提交修正後需以同命令重跑確認通過。
+- 修正 commit：`TBD_AFTER_FIX_COMMIT`
