@@ -75,4 +75,4 @@ COMPLETE
     - PASS。
   - `git diff --check 0585e12..HEAD`
     - 在修正尚未提交前仍指向舊 `HEAD`，因此先回報同一錯誤；提交修正後需以同命令重跑確認通過。
-- 修正 commit：`TBD_AFTER_FIX_COMMIT`
+- 修正 commit：`5d8b6745abb89aaf8ccc7617dde18e0069210862` — `fix: remove generated types eof newline`
