@@ -124,4 +124,4 @@
   - PASS
 
 ### Fix Commit
-- Pending at report write time; see follow-up commit after reviewer fixes
+- `cec7f444421c617f7fbdc586618885307fb5c490` — `test: harden menu eval reviewer fixes`
