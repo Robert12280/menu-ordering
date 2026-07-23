@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "eval:menu:generate": "tsx scripts/generate-menu-eval-fixtures.ts",
     "eval:menu": "tsx scripts/run-menu-eval.ts",
+    "test:load": "tsx scripts/load-room.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:host": "node scripts/e2e-host-harness.mjs",
