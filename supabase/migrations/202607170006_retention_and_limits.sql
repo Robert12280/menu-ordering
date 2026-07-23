@@ -157,16 +157,248 @@ begin
 end;
 $$;
 
+create table public.rate_limit_buckets (
+  scope text not null,
+  key_hash text not null,
+  window_start timestamptz not null,
+  count integer not null,
+  constraint rate_limit_buckets_pkey primary key (scope, key_hash, window_start),
+  constraint rate_limit_buckets_count_check check (count > 0)
+);
+
+alter table public.rate_limit_buckets enable row level security;
+
+create function private.rate_limit_window_start(
+  p_now timestamptz,
+  p_window_seconds integer
+)
+returns timestamptz
+language sql
+immutable
+set search_path = ''
+as $$
+  select to_timestamp(
+    floor(extract(epoch from p_now) / p_window_seconds) * p_window_seconds
+  ) at time zone 'utc';
+$$;
+
+create function public.consume_rate_limit(
+  p_scope text,
+  p_key_hash text,
+  p_limit integer,
+  p_window_seconds integer,
+  p_now timestamptz default now()
+)
+returns table (
+  allowed boolean,
+  count integer,
+  remaining integer,
+  retry_after_seconds integer,
+  window_start timestamptz
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  current_window_start timestamptz;
+  current_window_end timestamptz;
+  updated_count integer;
+  existing_count integer;
+begin
+  if p_scope is null
+    or p_scope = ''
+    or p_key_hash is null
+    or p_key_hash = ''
+    or p_limit is null
+    or p_limit <= 0
+    or p_window_seconds is null
+    or p_window_seconds <= 0
+    or p_now is null then
+    raise exception using errcode = '22023', message = 'invalid rate limit arguments';
+  end if;
+
+  current_window_start := private.rate_limit_window_start(p_now, p_window_seconds);
+  current_window_end := current_window_start + make_interval(secs => p_window_seconds);
+
+  insert into public.rate_limit_buckets as buckets (
+    scope,
+    key_hash,
+    window_start,
+    count
+  )
+  values (
+    p_scope,
+    p_key_hash,
+    current_window_start,
+    1
+  )
+  on conflict on constraint rate_limit_buckets_pkey do update
+  set count = buckets.count + 1
+  where buckets.count < p_limit
+  returning buckets.count into updated_count;
+
+  if updated_count is not null then
+    return query
+    select
+      true,
+      updated_count,
+      greatest(p_limit - updated_count, 0),
+      0,
+      current_window_start;
+    return;
+  end if;
+
+  select buckets.count
+  into existing_count
+  from public.rate_limit_buckets as buckets
+  where buckets.scope = p_scope
+    and buckets.key_hash = p_key_hash
+    and buckets.window_start = current_window_start;
+
+  return query
+  select
+    false,
+    coalesce(existing_count, p_limit),
+    greatest(p_limit - coalesce(existing_count, p_limit), 0),
+    greatest(
+      1,
+      ceil(extract(epoch from current_window_end - p_now))::integer
+    ),
+    current_window_start;
+end;
+$$;
+
+create function public.create_room_with_rate_limit(
+  p_user_key_hash text,
+  p_ip_key_hash text,
+  p_now timestamptz default now()
+)
+returns table (
+  room_id uuid,
+  retry_after_seconds integer
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  host_id uuid := auth.uid();
+  user_window_start timestamptz;
+  ip_window_start timestamptz;
+  user_window_end timestamptz;
+  ip_window_end timestamptz;
+  user_count integer := 0;
+  ip_count integer := 0;
+  user_retry integer := 0;
+  ip_retry integer := 0;
+begin
+  if host_id is null then
+    raise exception using errcode = '42501', message = 'authentication required';
+  end if;
+
+  if p_user_key_hash is null
+    or p_user_key_hash = ''
+    or p_ip_key_hash is null
+    or p_ip_key_hash = ''
+    or p_now is null then
+    raise exception using errcode = '22023', message = 'invalid rate limit arguments';
+  end if;
+
+  user_window_start := private.rate_limit_window_start(p_now, 3600);
+  ip_window_start := private.rate_limit_window_start(p_now, 3600);
+  user_window_end := user_window_start + interval '1 hour';
+  ip_window_end := ip_window_start + interval '1 hour';
+
+  perform pg_catalog.pg_advisory_xact_lock(
+    hashtextextended(
+      'create:user:' || p_user_key_hash || ':' || user_window_start::text,
+      0
+    )
+  );
+  perform pg_catalog.pg_advisory_xact_lock(
+    hashtextextended(
+      'create:ip:' || p_ip_key_hash || ':' || ip_window_start::text,
+      0
+    )
+  );
+
+  select buckets.count
+  into user_count
+  from public.rate_limit_buckets as buckets
+  where buckets.scope = 'create:user'
+    and buckets.key_hash = p_user_key_hash
+    and buckets.window_start = user_window_start;
+
+  select buckets.count
+  into ip_count
+  from public.rate_limit_buckets as buckets
+  where buckets.scope = 'create:ip'
+    and buckets.key_hash = p_ip_key_hash
+    and buckets.window_start = ip_window_start;
+
+  if coalesce(user_count, 0) >= 5 or coalesce(ip_count, 0) >= 20 then
+    user_retry := case
+      when coalesce(user_count, 0) >= 5
+        then greatest(1, ceil(extract(epoch from user_window_end - p_now))::integer)
+      else 0
+    end;
+    ip_retry := case
+      when coalesce(ip_count, 0) >= 20
+        then greatest(1, ceil(extract(epoch from ip_window_end - p_now))::integer)
+      else 0
+    end;
+
+    return query
+    select null::uuid, greatest(user_retry, ip_retry);
+    return;
+  end if;
+
+  insert into public.rate_limit_buckets as buckets (scope, key_hash, window_start, count)
+  values ('create:user', p_user_key_hash, user_window_start, 1)
+  on conflict on constraint rate_limit_buckets_pkey do update
+  set count = buckets.count + 1;
+
+  insert into public.rate_limit_buckets as buckets (scope, key_hash, window_start, count)
+  values ('create:ip', p_ip_key_hash, ip_window_start, 1)
+  on conflict on constraint rate_limit_buckets_pkey do update
+  set count = buckets.count + 1;
+
+  return query
+  select public.create_room(), null::integer;
+end;
+$$;
+
 revoke all on function public.set_room_expiry() from public, anon, authenticated, service_role;
 revoke all on function public.claim_expired_rooms(integer, timestamptz)
 from public, anon, authenticated, service_role;
 revoke all on function public.finalize_expired_room(uuid, uuid)
+from public, anon, authenticated, service_role;
+revoke all on function private.rate_limit_window_start(timestamptz, integer)
+from public, anon, authenticated, service_role;
+revoke all on function public.consume_rate_limit(
+  text, text, integer, integer, timestamptz
+)
+from public, anon, authenticated, service_role;
+revoke all on function public.create_room_with_rate_limit(
+  text, text, timestamptz
+)
+from public, anon, authenticated, service_role;
+revoke all on table public.rate_limit_buckets
 from public, anon, authenticated, service_role;
 
 grant execute on function public.claim_expired_rooms(integer, timestamptz)
 to service_role;
 grant execute on function public.finalize_expired_room(uuid, uuid)
 to service_role;
+grant execute on function public.consume_rate_limit(
+  text, text, integer, integer, timestamptz
+)
+to service_role;
+grant execute on function public.create_room_with_rate_limit(
+  text, text, timestamptz
+)
+to authenticated;
 
 select cron.schedule(
   'cleanup-expired-rooms-every-two-hours',

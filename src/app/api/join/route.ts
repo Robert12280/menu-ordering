@@ -12,6 +12,16 @@ import {
   readLimitedJson,
   SMALL_MUTATION_MAX_BYTES,
 } from "@/lib/http/mutation-guard";
+import { readServerEnv } from "@/lib/env/server";
+import {
+  RateLimitExceededError,
+  consumeRateLimit,
+} from "@/lib/security/rate-limit";
+import {
+  readOrCreateDeviceId,
+  requestKey,
+  resolveClientIp,
+} from "@/lib/security/request-identity";
 
 const normalizedRoomCodePattern = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u;
 const inviteTokenPattern = /^[0-9a-f]{32}$/u;
@@ -39,6 +49,55 @@ const errorStatuses: Record<JoinRoomErrorCode, number> = {
   join_failed: 500,
 };
 
+class ShortCodeRateLimitError extends RateLimitExceededError {
+  constructor(
+    retryAfterSeconds: number,
+    readonly deviceCookie: string | null,
+  ) {
+    super("join-failure", retryAfterSeconds);
+    this.name = "ShortCodeRateLimitError";
+  }
+}
+
+async function enforceShortCodeFailureRateLimit(request: Request) {
+  const env = readServerEnv();
+  const device = await readOrCreateDeviceId({
+    cookieHeader: request.headers.get("cookie"),
+    secret: env.RATE_LIMIT_HMAC_SECRET,
+    isProduction: (env.NODE_ENV ?? "development") === "production",
+  });
+  const ipAddress = await resolveClientIp(request, {
+    environment: env.NODE_ENV ?? "development",
+  });
+
+  try {
+    await consumeRateLimit({
+      scope: "join-failure:ip",
+      key: await requestKey(ipAddress, env.RATE_LIMIT_HMAC_SECRET),
+      limit: 10,
+      windowSeconds: 600,
+    });
+    await consumeRateLimit({
+      scope: "join-failure:device",
+      key: await requestKey(device.deviceId, env.RATE_LIMIT_HMAC_SECRET),
+      limit: 5,
+      windowSeconds: 600,
+    });
+  } catch (error) {
+    if (error instanceof RateLimitExceededError) {
+      throw new ShortCodeRateLimitError(
+        error.retryAfterSeconds,
+        device.setCookie,
+      );
+    }
+    throw error;
+  }
+
+  return {
+    deviceCookie: device.setCookie,
+  };
+}
+
 export async function POST(request: Request) {
   try {
     assertMutationMetadata(request, SMALL_MUTATION_MAX_BYTES);
@@ -58,6 +117,35 @@ export async function POST(request: Request) {
       return mutationGuardResponse(error);
     }
     if (error instanceof JoinRoomError) {
+      if (error.code === "room_unavailable") {
+        try {
+          const { deviceCookie } = await enforceShortCodeFailureRateLimit(request);
+          return NextResponse.json(
+            { error: { code: error.code } },
+            {
+              status: errorStatuses[error.code],
+              headers: deviceCookie ? { "Set-Cookie": deviceCookie } : undefined,
+            },
+          );
+        } catch (limitError) {
+          if (limitError instanceof ShortCodeRateLimitError) {
+            return NextResponse.json(
+              { error: { code: "rate_limited" } },
+              {
+                status: 429,
+                headers: {
+                  "Retry-After": String(limitError.retryAfterSeconds),
+                  ...(limitError.deviceCookie
+                    ? { "Set-Cookie": limitError.deviceCookie }
+                    : {}),
+                },
+              },
+            );
+          }
+          throw limitError;
+        }
+      }
+
       return NextResponse.json(
         { error: { code: error.code } },
         { status: errorStatuses[error.code] },

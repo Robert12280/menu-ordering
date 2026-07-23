@@ -5,6 +5,7 @@ const serverEnvSchema = z
     NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
     SUPABASE_SECRET_KEY: z.string().min(1),
+    RATE_LIMIT_HMAC_SECRET: z.string().min(1),
     OPENAI_API_KEY: z.string().min(1).optional(),
     APP_INTERNAL_URL: z.string().url(),
     RECOGNITION_WORKER_SECRET: z.string().min(1),

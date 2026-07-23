@@ -9,10 +9,42 @@ const { JoinRoomError, joinRoom } = vi.hoisted(() => {
   }
   return { JoinRoomError: MockJoinRoomError, joinRoom: vi.fn() };
 });
+const { readServerEnv } = vi.hoisted(() => ({ readServerEnv: vi.fn() }));
+const { consumeRateLimit, RateLimitExceededError } = vi.hoisted(() => {
+  class MockRateLimitExceededError extends Error {
+    constructor(
+      readonly scope: string,
+      readonly retryAfterSeconds: number,
+    ) {
+      super(scope);
+      this.name = "RateLimitExceededError";
+    }
+  }
+
+  return {
+    consumeRateLimit: vi.fn(),
+    RateLimitExceededError: MockRateLimitExceededError,
+  };
+});
+const { readOrCreateDeviceId, requestKey, resolveClientIp } = vi.hoisted(() => ({
+  readOrCreateDeviceId: vi.fn(),
+  requestKey: vi.fn(),
+  resolveClientIp: vi.fn(),
+}));
 
 vi.mock("@/features/participants/server/join-room", () => ({
   JoinRoomError,
   joinRoom,
+}));
+vi.mock("@/lib/env/server", () => ({ readServerEnv }));
+vi.mock("@/lib/security/rate-limit", () => ({
+  consumeRateLimit,
+  RateLimitExceededError,
+}));
+vi.mock("@/lib/security/request-identity", () => ({
+  readOrCreateDeviceId,
+  requestKey,
+  resolveClientIp,
 }));
 
 import { POST } from "./route";
@@ -41,6 +73,19 @@ describe("POST /api/join", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     joinRoom.mockResolvedValue({ roomId: ROOM_ID, participantId: PARTICIPANT_ID });
+    readServerEnv.mockReturnValue({
+      NODE_ENV: "test",
+      RATE_LIMIT_HMAC_SECRET: "rate-limit-secret",
+    });
+    readOrCreateDeviceId.mockResolvedValue({
+      deviceId: "device-123",
+      reusedExisting: true,
+      setCookie: null,
+    });
+    requestKey.mockImplementation(async (value: string, secret: string) => {
+      return `${secret}:${value}`;
+    });
+    resolveClientIp.mockResolvedValue("198.51.100.7");
   });
 
   it.each([
@@ -141,6 +186,72 @@ describe("POST /api/join", () => {
       error: { code: errorCode },
     });
     expect(JSON.stringify(payload)).not.toContain(INVITE_TOKEN);
+  });
+
+  it("does not count a successful short-code join as a failed attempt", async () => {
+    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+
+    expect(response.status).toBe(200);
+    expect(consumeRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("counts a failed short-code join against both IP and device buckets", async () => {
+    joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
+
+    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+
+    expect(response.status).toBe(404);
+    expect(consumeRateLimit).toHaveBeenNthCalledWith(1, {
+      scope: "join-failure:ip",
+      key: "rate-limit-secret:198.51.100.7",
+      limit: 10,
+      windowSeconds: 600,
+    });
+    expect(consumeRateLimit).toHaveBeenNthCalledWith(2, {
+      scope: "join-failure:device",
+      key: "rate-limit-secret:device-123",
+      limit: 5,
+      windowSeconds: 600,
+    });
+  });
+
+  it("maps a failed short-code limit to HTTP 429 with Retry-After", async () => {
+    joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
+    consumeRateLimit.mockResolvedValueOnce({
+      allowed: true,
+      remaining: 0,
+      retryAfterSeconds: 0,
+    });
+    consumeRateLimit.mockRejectedValueOnce(
+      new RateLimitExceededError("join-failure:device", 271),
+    );
+
+    const response = await POST(request({ nickname: "小美", roomCode: "2AB3CD" }));
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("271");
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "rate_limited" },
+    });
+  });
+
+  it("reissues a signed device cookie when the incoming one is tampered", async () => {
+    joinRoom.mockRejectedValue(new JoinRoomError("room_unavailable"));
+    readOrCreateDeviceId.mockResolvedValue({
+      deviceId: "replacement-device",
+      reusedExisting: false,
+      setCookie:
+        "order_device=replacement-device.signature.1784894400; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400",
+    });
+
+    const response = await POST(
+      request(
+        { nickname: "小美", roomCode: "2AB3CD" },
+        { cookie: "order_device=device-123.invalidsig.1784894400" },
+      ),
+    );
+
+    expect(response.headers.get("set-cookie")).toContain("order_device=");
   });
 
   it("hides unexpected server and database details", async () => {

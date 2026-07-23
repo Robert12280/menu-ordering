@@ -1,6 +1,6 @@
 begin;
 
-select plan(16);
+select plan(29);
 
 select has_function(
   'public',
@@ -14,6 +14,65 @@ select has_function(
   array['uuid', 'uuid'],
   'expired-room finalize RPC exists'
 );
+select has_table(
+  'public',
+  'rate_limit_buckets',
+  'rate limit buckets table exists'
+);
+select has_function(
+  'public',
+  'consume_rate_limit',
+  array['text', 'text', 'integer', 'integer', 'timestamp with time zone'],
+  'generic rate-limit consume RPC exists with a controllable clock'
+);
+select has_function(
+  'public',
+  'create_room_with_rate_limit',
+  array['text', 'text', 'timestamp with time zone'],
+  'room creation limit wrapper exists with a controllable clock'
+);
+select ok(
+  has_function_privilege(
+    'service_role',
+    'public.consume_rate_limit(text,text,integer,integer,timestamp with time zone)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'authenticated',
+    'public.consume_rate_limit(text,text,integer,integer,timestamp with time zone)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'anon',
+    'public.consume_rate_limit(text,text,integer,integer,timestamp with time zone)',
+    'execute'
+  ),
+  'only the service role may execute the generic rate-limit consume RPC'
+);
+select ok(
+  has_function_privilege(
+    'authenticated',
+    'public.create_room_with_rate_limit(text,text,timestamp with time zone)',
+    'execute'
+  )
+  and not has_function_privilege(
+    'anon',
+    'public.create_room_with_rate_limit(text,text,timestamp with time zone)',
+    'execute'
+  ),
+  'authenticated callers may execute the room creation limit wrapper'
+);
+select ok(
+  not has_table_privilege('authenticated', 'public.rate_limit_buckets', 'select')
+  and not has_table_privilege('authenticated', 'public.rate_limit_buckets', 'insert')
+  and not has_table_privilege('authenticated', 'public.rate_limit_buckets', 'update')
+  and not has_table_privilege('authenticated', 'public.rate_limit_buckets', 'delete')
+  and not has_table_privilege('service_role', 'public.rate_limit_buckets', 'select')
+  and not has_table_privilege('service_role', 'public.rate_limit_buckets', 'insert')
+  and not has_table_privilege('service_role', 'public.rate_limit_buckets', 'update')
+  and not has_table_privilege('service_role', 'public.rate_limit_buckets', 'delete'),
+  'API roles cannot directly access rate-limit buckets'
+);
 
 insert into auth.users (id)
 values
@@ -25,7 +84,8 @@ values
   ('86000000-0000-4000-8000-000000000006'),
   ('87000000-0000-4000-8000-000000000007'),
   ('88000000-0000-4000-8000-000000000008'),
-  ('89000000-0000-4000-8000-000000000009');
+  ('89000000-0000-4000-8000-000000000009'),
+  ('8a000000-0000-4000-8000-000000000010');
 
 insert into public.rooms (
   id, host_user_id, code, status, locked_at, last_activity_at, expires_at
@@ -228,6 +288,175 @@ select ok(
     'public.claim_expired_rooms(integer,timestamp with time zone)'::regprocedure
   )) like '%for update skip locked%',
   'claim_expired_rooms uses skip locked coordination'
+);
+
+create temp table fixed_window_first as
+select *
+from public.consume_rate_limit(
+  'join-failure:ip',
+  'join-ip-key',
+  2,
+  600,
+  '2026-07-23T12:09:59Z'::timestamptz
+);
+
+select ok(
+  (select allowed from fixed_window_first)
+  and (select count = 1 from fixed_window_first)
+  and (select remaining = 1 from fixed_window_first)
+  and (select retry_after_seconds = 0 from fixed_window_first)
+  and (
+    select window_start = '2026-07-23T12:00:00Z'::timestamptz
+    from fixed_window_first
+  ),
+  'first consume uses the exact fixed-window boundary'
+);
+
+create temp table fixed_window_second as
+select *
+from public.consume_rate_limit(
+  'join-failure:ip',
+  'join-ip-key',
+  2,
+  600,
+  '2026-07-23T12:09:59.999Z'::timestamptz
+);
+
+select ok(
+  (select allowed from fixed_window_second)
+  and (select count = 2 from fixed_window_second)
+  and (select remaining = 0 from fixed_window_second),
+  'the exact threshold is still allowed inside the same window'
+);
+
+create temp table fixed_window_third as
+select *
+from public.consume_rate_limit(
+  'join-failure:ip',
+  'join-ip-key',
+  2,
+  600,
+  '2026-07-23T12:09:59.999Z'::timestamptz
+);
+
+select ok(
+  not (select allowed from fixed_window_third)
+  and (select count = 2 from fixed_window_third)
+  and (select remaining = 0 from fixed_window_third)
+  and (select retry_after_seconds = 1 from fixed_window_third),
+  'an over-limit consume reports one second of Retry-After at the window edge'
+);
+
+create temp table fixed_window_reset as
+select *
+from public.consume_rate_limit(
+  'join-failure:ip',
+  'join-ip-key',
+  2,
+  600,
+  '2026-07-23T12:10:00Z'::timestamptz
+);
+
+select ok(
+  (select allowed from fixed_window_reset)
+  and (select count = 1 from fixed_window_reset)
+  and (
+    select window_start = '2026-07-23T12:10:00Z'::timestamptz
+    from fixed_window_reset
+  ),
+  'the next exact boundary opens a new fixed window'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  '8a000000-0000-4000-8000-000000000010',
+  true
+);
+
+create temp table successful_room_limit as
+select *
+from public.create_room_with_rate_limit(
+  'create-user-success',
+  'create-ip-success',
+  '2026-07-23T13:00:00Z'::timestamptz
+);
+
+select ok(
+  (select room_id is not null from successful_room_limit)
+  and (select retry_after_seconds is null from successful_room_limit)
+  and exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'create:user'
+      and key_hash = 'create-user-success'
+      and count = 1
+      and window_start = '2026-07-23T13:00:00Z'::timestamptz
+  )
+  and exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'create:ip'
+      and key_hash = 'create-ip-success'
+      and count = 1
+      and window_start = '2026-07-23T13:00:00Z'::timestamptz
+  ),
+  'successful room creation consumes both create buckets in the same window'
+);
+
+insert into public.rate_limit_buckets (scope, key_hash, window_start, count)
+values (
+  'create:ip',
+  'create-ip-blocked',
+  '2026-07-23T13:00:00Z'::timestamptz,
+  20
+);
+
+create temp table ip_blocked_room_limit as
+select *
+from public.create_room_with_rate_limit(
+  'create-user-should-not-consume',
+  'create-ip-blocked',
+  '2026-07-23T13:10:00Z'::timestamptz
+);
+
+select ok(
+  (select room_id is null from ip_blocked_room_limit)
+  and (select retry_after_seconds = 3000 from ip_blocked_room_limit)
+  and not exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'create:user'
+      and key_hash = 'create-user-should-not-consume'
+  ),
+  'an IP-limited create does not partially consume the user bucket'
+);
+
+insert into public.rate_limit_buckets (scope, key_hash, window_start, count)
+values (
+  'create:user',
+  'create-user-blocked',
+  '2026-07-23T13:00:00Z'::timestamptz,
+  5
+);
+
+create temp table user_blocked_room_limit as
+select *
+from public.create_room_with_rate_limit(
+  'create-user-blocked',
+  'create-ip-should-not-consume',
+  '2026-07-23T13:10:00Z'::timestamptz
+);
+
+select ok(
+  (select room_id is null from user_blocked_room_limit)
+  and (select retry_after_seconds = 3000 from user_blocked_room_limit)
+  and not exists (
+    select 1
+    from public.rate_limit_buckets
+    where scope = 'create:ip'
+      and key_hash = 'create-ip-should-not-consume'
+  ),
+  'a user-limited create does not partially consume the IP bucket'
 );
 
 create temp table exact_claim as
@@ -473,7 +702,8 @@ where id in (
   '86000000-0000-4000-8000-000000000006',
   '87000000-0000-4000-8000-000000000007',
   '88000000-0000-4000-8000-000000000008'
-  ,'89000000-0000-4000-8000-000000000009'
+  ,'89000000-0000-4000-8000-000000000009',
+  '8a000000-0000-4000-8000-000000000010'
 );
 
 select * from finish();

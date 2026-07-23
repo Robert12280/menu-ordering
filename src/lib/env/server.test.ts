@@ -5,6 +5,7 @@ const VALID_ENV = {
   NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "publishable-key",
   SUPABASE_SECRET_KEY: "secret-key",
+  RATE_LIMIT_HMAC_SECRET: "rate-limit-secret",
   OPENAI_API_KEY: "openai-key",
   APP_INTERNAL_URL: "http://127.0.0.1:3000",
   RECOGNITION_WORKER_SECRET: "worker-secret",

@@ -597,6 +597,27 @@ export type Database = {
           },
         ]
       }
+      rate_limit_buckets: {
+        Row: {
+          count: number
+          key_hash: string
+          scope: string
+          window_start: string
+        }
+        Insert: {
+          count: number
+          key_hash: string
+          scope: string
+          window_start: string
+        }
+        Update: {
+          count?: number
+          key_hash?: string
+          scope?: string
+          window_start?: string
+        }
+        Relationships: []
+      }
       room_notices: {
         Row: {
           affected_participant_id: string | null
@@ -771,6 +792,29 @@ export type Database = {
         }[]
       }
       create_room: { Args: never; Returns: string }
+      create_room_with_rate_limit: {
+        Args: { p_ip_key_hash: string; p_now?: string; p_user_key_hash: string }
+        Returns: {
+          retry_after_seconds: number | null
+          room_id: string | null
+        }[]
+      }
+      consume_rate_limit: {
+        Args: {
+          p_key_hash: string
+          p_limit: number
+          p_now?: string
+          p_scope: string
+          p_window_seconds: number
+        }
+        Returns: {
+          allowed: boolean
+          count: number
+          remaining: number
+          retry_after_seconds: number
+          window_start: string
+        }[]
+      }
       current_participant_id: { Args: { p_room_id: string }; Returns: string }
       delete_order_line: {
         Args: {
