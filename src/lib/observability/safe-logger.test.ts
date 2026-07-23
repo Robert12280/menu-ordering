@@ -74,4 +74,52 @@ describe("safeLogger", () => {
       }),
     );
   });
+
+  it("never executes an allowlisted accessor getter even when it returns a sensitive string", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const getter = vi.fn(() => "Bearer highly-sensitive-token");
+    const fields = {} as Record<string, unknown>;
+
+    Object.defineProperty(fields, "status", {
+      enumerable: true,
+      get: getter,
+    });
+    fields.roomId = "room-9";
+
+    expect(() => safeLogger.info("join_room_failed", fields)).not.toThrow();
+    expect(getter).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledOnce();
+    expect(info.mock.calls[0]?.[0]).toBe(
+      JSON.stringify({
+        event: "join_room_failed",
+        roomId: "room-9",
+      }),
+    );
+  });
+
+  it("drops all fields and still emits authoritative event JSON when proxy traps throw", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fields = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          throw new Error("descriptor trap leaked secret");
+        },
+        has() {
+          throw new Error("has trap leaked secret");
+        },
+        ownKeys() {
+          throw new Error("keys trap leaked secret");
+        },
+      },
+    ) as Record<string, unknown>;
+
+    expect(() => safeLogger.error("cleanup_failed", fields)).not.toThrow();
+    expect(error).toHaveBeenCalledOnce();
+    expect(error.mock.calls[0]?.[0]).toBe(
+      JSON.stringify({
+        event: "cleanup_failed",
+      }),
+    );
+  });
 });

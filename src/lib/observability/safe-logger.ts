@@ -12,13 +12,11 @@ type AllowedKey = (typeof allowedKeys)[number];
 type SafeFields = Partial<Record<AllowedKey, string | number>>;
 
 function safeOwnValue(fields: Record<string, unknown>, key: string): unknown {
-  if (!Object.prototype.hasOwnProperty.call(fields, key)) return undefined;
-
   try {
     const descriptor = Object.getOwnPropertyDescriptor(fields, key);
     if (!descriptor?.enumerable) return undefined;
-    if ("value" in descriptor) return descriptor.value;
-    return descriptor.get?.call(fields);
+    if (!("value" in descriptor)) return undefined;
+    return descriptor.value;
   } catch {
     return undefined;
   }

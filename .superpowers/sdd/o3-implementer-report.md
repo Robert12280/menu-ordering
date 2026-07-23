@@ -68,3 +68,48 @@
 ## Concerns
 
 - None after verification
+
+## Reviewer Follow-up 2026-07-23
+
+- Scope: harden `safeLogger` against allowlisted accessor getters and Proxy trap failures without changing the exact output contract
+- Fix commit: pending
+
+### RED Evidence
+
+- `npm test -- src/lib/observability/safe-logger.test.ts`
+  - FAIL: allowlisted accessor getter was executed once
+  - FAIL: Proxy `getOwnPropertyDescriptor` trap exception escaped and caused `safeLogger.error(...)` to throw
+
+### GREEN Change
+
+- `src/lib/observability/safe-logger.test.ts`
+  - Added regression tests proving allowlisted accessor getters are never executed
+  - Added regression tests proving Proxy `ownKeys` / `getOwnPropertyDescriptor` / `has` trap failures cannot break caller control flow and still emit authoritative `event`-only JSON
+- `src/lib/observability/safe-logger.ts`
+  - Removed `hasOwnProperty` probing from outside the protected boundary
+  - Restricted reads to own enumerable data descriptors only
+  - Dropped accessor descriptors entirely instead of invoking getters
+  - Kept exact allowlist and authoritative `event` semantics unchanged
+
+### Verification
+
+- `npm test -- src/lib/observability/safe-logger.test.ts`
+  - PASS: 1 file, 4 tests
+- `npm test -- src/lib/observability src/app/privacy/page.test.tsx next.config.test.ts src/features/participants/server/join-room.test.ts src/features/orders/server/lock-room.test.ts src/features/menu/server/correct-open-menu.test.ts src/lib/security/rate-limit.test.ts src/features/menu/server/jobs.test.ts src/app/api/rooms/[roomId]/images/route.test.ts supabase/functions/cleanup-expired-rooms/index.test.ts`
+  - PASS: 10 files, 93 tests
+- `npm test`
+  - PASS: 58 files, 447 tests
+- `npm run lint`
+  - PASS
+- `npm run typecheck`
+  - PASS
+- `npm run build`
+  - PASS
+- `git diff --check d2370fa..HEAD`
+  - PASS
+
+### Notes
+
+- Confirmed no raw fallback or stringification path was added
+- Existing drop behavior remained intact for symbol and non-finite values
+- Accessor, Proxy-trap, and other descriptor failures now drop fields rather than altering application control flow
