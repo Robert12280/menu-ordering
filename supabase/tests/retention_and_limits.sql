@@ -1,6 +1,6 @@
 begin;
 
-select plan(12);
+select plan(16);
 
 select has_function(
   'public',
@@ -24,7 +24,8 @@ values
   ('85000000-0000-4000-8000-000000000005'),
   ('86000000-0000-4000-8000-000000000006'),
   ('87000000-0000-4000-8000-000000000007'),
-  ('88000000-0000-4000-8000-000000000008');
+  ('88000000-0000-4000-8000-000000000008'),
+  ('89000000-0000-4000-8000-000000000009');
 
 insert into public.rooms (
   id, host_user_id, code, status, locked_at, last_activity_at, expires_at
@@ -100,6 +101,15 @@ values
     'open',
     null,
     '2026-07-20T12:00:40Z',
+    '2026-07-27T00:00:00Z'
+  ),
+  (
+    '89999999-9999-4999-8999-999999999990',
+    '89000000-0000-4000-8000-000000000009',
+    'EXPJK2',
+    'open',
+    null,
+    '2026-07-20T12:05:00Z',
     '2026-07-27T00:00:00Z'
   );
 
@@ -205,6 +215,15 @@ commit;
 begin;
 
 select ok(
+  (
+    select provolatile = 's'
+    from pg_proc
+    where oid = 'private.compute_room_expiry(public.room_status,timestamptz,timestamptz)'::regprocedure
+  ),
+  'compute_room_expiry is stable because its fallback may consult current time'
+);
+
+select ok(
   lower(pg_get_functiondef(
     'public.claim_expired_rooms(integer,timestamp with time zone)'::regprocedure
   )) like '%for update skip locked%',
@@ -272,7 +291,7 @@ begin
         ),
         '[]'::jsonb
       )::text
-      from public.claim_expired_rooms(1, '2026-07-21T12:00:31Z'::timestamptz) as claimed
+      from public.claim_expired_rooms(10, '2026-07-21T12:00:31Z'::timestamptz) as claimed
     $sql$
   ) as response(result text);
 
@@ -290,7 +309,7 @@ begin
         ),
         '[]'::jsonb
       )::text
-      from public.claim_expired_rooms(1, '2026-07-21T12:00:31Z'::timestamptz) as claimed
+      from public.claim_expired_rooms(10, '2026-07-21T12:00:31Z'::timestamptz) as claimed
     $sql$
   ) as response(result text);
 
@@ -409,6 +428,41 @@ select is(
   'repeating finalize after deletion is a no-op not an error'
 );
 
+create temp table boundary_claim as
+select *
+from public.claim_expired_rooms(5, '2026-07-21T12:05:00Z'::timestamptz)
+where room_id = '89999999-9999-4999-8999-999999999990';
+
+select ok(
+  (select count(*) = 1 from boundary_claim)
+  and (select claim_token is not null from boundary_claim),
+  'an expired room is claimable at t0'
+);
+
+select is(
+  (
+    select count(*)
+    from public.claim_expired_rooms(5, '2026-07-21T12:19:59Z'::timestamptz)
+    where room_id = '89999999-9999-4999-8999-999999999990'
+  ),
+  0::bigint,
+  'a claim is not reclaimable at t0 plus 14 minutes 59 seconds'
+);
+
+create temp table boundary_reclaim as
+select *
+from public.claim_expired_rooms(5, '2026-07-21T12:20:00Z'::timestamptz)
+where room_id = '89999999-9999-4999-8999-999999999990';
+
+select ok(
+  (select count(*) = 1 from boundary_reclaim)
+  and (
+    select boundary_reclaim.claim_token <> boundary_claim.claim_token
+    from boundary_reclaim, boundary_claim
+  ),
+  'a claim is reclaimable at t0 plus 15 minutes with a new token'
+);
+
 delete from auth.users
 where id in (
   '81000000-0000-4000-8000-000000000001',
@@ -419,6 +473,7 @@ where id in (
   '86000000-0000-4000-8000-000000000006',
   '87000000-0000-4000-8000-000000000007',
   '88000000-0000-4000-8000-000000000008'
+  ,'89000000-0000-4000-8000-000000000009'
 );
 
 select * from finish();

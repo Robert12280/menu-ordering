@@ -88,6 +88,15 @@ npm run dev -- --hostname 0.0.0.0
 - 房間資料會在鎖房後 24 小時，或 draft / recognizing / reviewing / open 房間最後活動後 24 小時到期。
 - 到期房間最晚會在到期後 2 小時內由 `cleanup-expired-rooms` Edge Function 清除 PostgreSQL 與 `menu-images` bucket 內容。
 - 如需營運手動補跑，可用與 Cron 相同的 `CLEANUP_CRON_SECRET` 呼叫 `POST /functions/v1/cleanup-expired-rooms`。
+- 手動補跑範例：
+```bash
+curl -i \
+  -X POST \
+  http://127.0.0.1:54321/functions/v1/cleanup-expired-rooms \
+  -H "content-type: application/json" \
+  -H "x-cleanup-cron-secret: ${CLEANUP_CRON_SECRET}" \
+  -d '{}'
+```
 - OpenAI 請求固定使用 `store: false`；本系統自己的房間資料與圖片遵守上述 24 小時清除。
 - OpenAI 預設濫用監控內容仍可能保留最長 30 天；若部署帳戶已核准 Zero Data Retention，正式環境應啟用該控制。
 

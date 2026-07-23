@@ -9,7 +9,7 @@ create function private.compute_room_expiry(
 )
 returns timestamptz
 language plpgsql
-immutable
+stable
 set search_path = ''
 as $$
 begin

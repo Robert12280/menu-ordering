@@ -7,6 +7,9 @@ COMPLETE
 ## Commits
 
 - `81cb9a12efb7285b7785fc59b3a389c61d22d9b5` — `feat: delete expired room data`
+- `c2aaccf8f9361f64edc3f97192b1942e9965937e` — `docs: finalize o1 implementer report`
+- `5d8b6745abb89aaf8ccc7617dde18e0069210862` — `fix: remove generated types eof newline`
+- `16b969eddbba20d1f5638aac88e60d344b677f40` — `docs: record eof newline fix`
 
 ## Inherited RED
 
@@ -72,7 +75,31 @@ COMPLETE
 - 修正：移除 `src/types/database.ts` EOF 多餘空白行，不更動其他行為。
 - 驗證：
   - `npm run typecheck`
+    - PASS（提交修正後重跑，`tsc --noEmit` exit 0）。
+  - `git diff --check 0585e12..HEAD`
+    - PASS（提交修正與 docs 更新後重跑，無輸出，exit 0）。
+- 修正 commit：`5d8b6745abb89aaf8ccc7617dde18e0069210862` — `fix: remove generated types eof newline`
+- 報告更新 commit：`16b969eddbba20d1f5638aac88e60d344b677f40` — `docs: record eof newline fix`
+
+## Reviewer Fix
+
+- 範圍：接手 reviewer fix 未提交 diff，確認並完成三項要求：
+  - `supabase/tests/retention_and_limits.sql` 補 15 分鐘 reclaim 精確邊界測試：`t0+14:59` 不可 reclaim、`t0+15:00` 可 reclaim 且 claim token 更新。
+  - `supabase/migrations/202607170006_retention_and_limits.sql` 將 `private.compute_room_expiry` volatility 從 `immutable` 修正為 `stable`，符合 fallback 可能讀取目前時間的語意。
+  - `README.md` 補手動補跑 cleanup curl 範例與 `x-cleanup-cron-secret` header。
+- 驗證：
+  - `npm run supabase -- db reset`
+    - PASS。migration `001`–`006` 全數套用完成。
+  - `npm run supabase -- test db`
+    - 首次失敗：與 `db reset` 併行啟動，容器重啟期間連線 `db:5432` 被拒絕，非產品失敗。
+  - `npm run supabase -- test db`
+    - 重跑 PASS，7 files / 347 tests，全綠；`retention_and_limits.sql` 含 reviewer fix 新增邊界測試通過。
+  - `npx vitest run supabase/functions/cleanup-expired-rooms/index.test.ts --environment node --reporter=verbose`
+    - PASS，1 file / 5 tests。
+  - `npm run lint`
+    - PASS。
+  - `npm run typecheck`
     - PASS。
   - `git diff --check 0585e12..HEAD`
-    - 在修正尚未提交前仍指向舊 `HEAD`，因此先回報同一錯誤；提交修正後需以同命令重跑確認通過。
-- 修正 commit：`5d8b6745abb89aaf8ccc7617dde18e0069210862` — `fix: remove generated types eof newline`
+    - PASS，無輸出，exit 0。
+- 修正 commit：`TBD_AFTER_REVIEWER_FIX_COMMIT`
