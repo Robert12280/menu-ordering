@@ -239,8 +239,28 @@ describe("computeCaseMetrics", () => {
       manualRebuild: {
         passes: true,
         newItemCount: 0,
-        editCount: 3,
+        editCount: 4,
         extraItemCount: 1,
+      },
+    });
+  });
+
+  it("counts each unmatched predicted item as at least one deletion edit", () => {
+    const expected = createMenu([
+      { category: "主餐", name: "牛肉麵", price: 180 },
+    ]);
+    const predicted = createMenu([
+      { category: "主餐", name: "牛肉麵", price: 180 },
+      { category: "主餐", name: "酸辣湯", price: 45 },
+      { category: "飲料", name: "紅茶", price: 35 },
+    ]);
+
+    expect(computeCaseMetrics("04b", expected, predicted, 650)).toMatchObject({
+      manualRebuild: {
+        passes: true,
+        newItemCount: 0,
+        extraItemCount: 2,
+        editCount: 2,
       },
     });
   });
@@ -337,5 +357,28 @@ describe("evaluateThresholds", () => {
         p90DurationCaseIds: ["02", "03"],
       },
     });
+  });
+
+  it("fails the manual rebuild threshold when only extra-item deletions push edits over five", () => {
+    const report = evaluateThresholds([
+      {
+        caseId: "01",
+        namePriceAccuracy: 1,
+        optionRelationAccuracy: 1,
+        durationMs: 10_000,
+        groupDurationMs: 10_000,
+        matchedNamePriceCount: 1,
+        totalExpectedItems: 1,
+        manualRebuild: {
+          passes: false,
+          newItemCount: 0,
+          extraItemCount: 6,
+          editCount: 6,
+        },
+      },
+    ]);
+
+    expect(report.manualRebuildRate).toBe(0);
+    expect(report.failures.manualRebuildCaseIds).toEqual(["01"]);
   });
 });

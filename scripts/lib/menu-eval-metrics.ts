@@ -428,6 +428,7 @@ export function computeCaseMetrics(
 
   const newItemCount = rebuildPairs.unmatchedExpected.length;
   const extraItemCount = rebuildPairs.unmatchedPredicted.length;
+  editCount += extraItemCount;
 
   return {
     caseId,
