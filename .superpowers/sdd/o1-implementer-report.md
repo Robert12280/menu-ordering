@@ -11,6 +11,7 @@ COMPLETE
 - `5d8b6745abb89aaf8ccc7617dde18e0069210862` — `fix: remove generated types eof newline`
 - `16b969eddbba20d1f5638aac88e60d344b677f40` — `docs: record eof newline fix`
 - `4fceb115bb31224cf9ab01f0b3f2c0591466cedc` — `fix: tighten retention reclaim boundaries`
+- `381ff823e536d8cfc7510b78f7f29c1639c57f64` — `fix: use bucket-specific storage removal`
 
 ## Inherited RED
 
@@ -132,6 +133,6 @@ COMPLETE
     - PASS。
   - `npm run typecheck`
     - PASS。
-  - `git diff --check 0585e12..HEAD`
+- `git diff --check 0585e12..HEAD`
     - PASS，無輸出，exit 0。
-- 修正 commit：`TBD_AFTER_STORAGE_REMOVE_FIX_COMMIT`
+- 修正 commit：`381ff823e536d8cfc7510b78f7f29c1639c57f64` — `fix: use bucket-specific storage removal`
