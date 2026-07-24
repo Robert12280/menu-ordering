@@ -33,7 +33,7 @@ export const menuRecognitionJsonSchema = {
   additionalProperties: false,
   required: ["schemaVersion", "categories", "warnings"],
   properties: {
-    schemaVersion: { const: 1 },
+    schemaVersion: { type: "integer", const: 1 },
     categories: {
       type: "array",
       items: {
@@ -97,6 +97,7 @@ export const menuRecognitionJsonSchema = {
         required: ["code", "message"],
         properties: {
           code: {
+            type: "string",
             enum: [
               "missing_price",
               "possible_duplicate",

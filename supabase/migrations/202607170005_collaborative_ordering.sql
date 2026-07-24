@@ -2487,8 +2487,6 @@ grant execute on function public.correct_open_menu(
 grant execute on function public.mark_room_notice_read(uuid, uuid)
 to authenticated;
 
-alter table realtime.messages enable row level security;
-
 drop policy if exists "room members receive collaboration events"
 on realtime.messages;
 create policy "room members receive collaboration events"

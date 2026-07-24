@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { assertRecognizedMenu } from "../../../../shared/menu/recognition-contract";
+import {
+  assertRecognizedMenu,
+  menuRecognitionJsonSchema,
+} from "../../../../shared/menu/recognition-contract";
 
 describe("assertRecognizedMenu", () => {
   it("accepts categories, items, and priced option groups", () => {
@@ -51,5 +54,17 @@ describe("assertRecognizedMenu", () => {
         warnings: [],
       }),
     ).toThrow(/basePriceTwd/);
+  });
+
+  it("declares explicit types for constrained scalar properties", () => {
+    expect(menuRecognitionJsonSchema.properties.schemaVersion).toMatchObject({
+      type: "integer",
+      const: 1,
+    });
+    expect(
+      menuRecognitionJsonSchema.properties.warnings.items.properties.code,
+    ).toMatchObject({
+      type: "string",
+    });
   });
 });
