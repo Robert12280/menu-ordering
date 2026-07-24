@@ -13,15 +13,17 @@ function websocketOrigin(origin: string): string {
   return origin.replace(/^http/u, "ws");
 }
 
-function contentSecurityPolicy() {
+function contentSecurityPolicy(nodeEnv = process.env.NODE_ENV) {
   const supabaseOrigin = normalizeSupabaseOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const connectSrc = ["'self'"];
   const imgSrc = ["'self'", "blob:", "data:"];
+  const scriptSrc = ["'self'", "'unsafe-inline'"];
 
   if (supabaseOrigin) {
     connectSrc.push(supabaseOrigin, websocketOrigin(supabaseOrigin));
     imgSrc.push(supabaseOrigin);
   }
+  if (nodeEnv === "development") scriptSrc.push("'unsafe-eval'");
 
   return [
     "default-src 'self'",
@@ -29,7 +31,7 @@ function contentSecurityPolicy() {
     "frame-ancestors 'none'",
     "form-action 'self'",
     "object-src 'none'",
-    "script-src 'self' 'unsafe-inline'",
+    "script-src " + scriptSrc.join(" "),
     "style-src 'self' 'unsafe-inline'",
     "img-src " + imgSrc.join(" "),
     "font-src 'self' data:",
