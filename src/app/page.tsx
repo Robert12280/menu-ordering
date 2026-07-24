@@ -1,6 +1,18 @@
 import Link from "next/link";
+import type { OwnedRoomSummary } from "@/features/rooms/domain/owned-room";
+import { listOwnedRooms } from "@/features/rooms/server/owned-rooms";
+import { OwnedRoomList } from "@/features/rooms/ui/owned-room-list";
 
-export default function HomePage() {
+export default async function HomePage() {
+  let rooms: OwnedRoomSummary[] = [];
+  let roomListUnavailable = false;
+
+  try {
+    rooms = await listOwnedRooms();
+  } catch {
+    roomListUnavailable = true;
+  }
+
   return (
     <main className="page-shell">
       <p className="eyebrow">臨時聚餐點餐房</p>
@@ -12,6 +24,7 @@ export default function HomePage() {
       <Link className="secondary-action" href="/join">
         輸入房間代碼
       </Link>
+      <OwnedRoomList rooms={rooms} unavailable={roomListUnavailable} />
       <Link className="privacy-action" href="/privacy">
         隱私說明
       </Link>
