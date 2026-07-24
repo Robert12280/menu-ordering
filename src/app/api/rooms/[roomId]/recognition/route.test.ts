@@ -24,6 +24,7 @@ describe("GET /api/rooms/:roomId/recognition", () => {
   it("returns the host recognition progress", async () => {
     const progress = {
       roomId: ROOM_ID,
+      roomStatus: "recognizing",
       pages: [],
       allTerminal: false,
       reviewReady: false,
@@ -50,9 +51,9 @@ describe("GET /api/rooms/:roomId/recognition", () => {
     const unauthorized = await GET(new Request("http://local.test"), {
       params: Promise.resolve({ roomId: ROOM_ID }),
     });
-    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.status).toBe(404);
     await expect(unauthorized.json()).resolves.toEqual({
-      error: { code: "unauthorized" },
+      error: { code: "room_not_found" },
     });
 
     mocks.loadRecognitionProgress.mockRejectedValueOnce(

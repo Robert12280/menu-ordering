@@ -1,4 +1,5 @@
 import { createUserScopedSupabaseClient } from "@/lib/supabase/server";
+import type { RoomStatus } from "@/features/rooms/domain/room";
 
 export type HostRecognitionStatus =
   | "queued"
@@ -16,6 +17,7 @@ export interface HostRecognitionPage {
 
 export interface HostRecognitionProgress {
   roomId: string;
+  roomStatus: RoomStatus;
   pages: HostRecognitionPage[];
   allTerminal: boolean;
   reviewReady: boolean;
@@ -104,6 +106,7 @@ export async function loadRecognitionProgress(
 
   return {
     roomId,
+    roomStatus: roomResult.data.status,
     pages,
     allTerminal,
     reviewReady:

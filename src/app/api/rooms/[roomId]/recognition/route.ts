@@ -10,19 +10,14 @@ interface RouteContext {
 }
 
 function safeError(error: unknown) {
-  if (error instanceof RecognitionProgressError) {
-    if (error.code === "unauthorized") {
-      return NextResponse.json(
-        { error: { code: "unauthorized" } },
-        { status: 401 },
-      );
-    }
-    if (error.code === "not_found") {
-      return NextResponse.json(
-        { error: { code: "room_not_found" } },
-        { status: 404 },
-      );
-    }
+  if (
+    error instanceof RecognitionProgressError &&
+    (error.code === "unauthorized" || error.code === "not_found")
+  ) {
+    return NextResponse.json(
+      { error: { code: "room_not_found" } },
+      { status: 404 },
+    );
   }
   return NextResponse.json(
     { error: { code: "recognition_progress_failed" } },

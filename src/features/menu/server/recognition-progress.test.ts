@@ -92,6 +92,7 @@ describe("loadRecognitionProgress", () => {
   it("returns host-scoped page states and terminal readiness", async () => {
     await expect(loadRecognitionProgress(ROOM_ID)).resolves.toEqual({
       roomId: ROOM_ID,
+      roomStatus: "reviewing",
       pages: [
         {
           imageId: "20000000-0000-4000-8000-000000000002",
@@ -114,6 +115,36 @@ describe("loadRecognitionProgress", () => {
     expect(mocks.userFrom).toHaveBeenCalledWith("menu_images");
     expect(mocks.userFrom).toHaveBeenCalledWith("recognition_jobs");
     expect(mocks.createServiceRoleSupabaseClient).not.toHaveBeenCalled();
+  });
+
+  it("reports the current room status while recognition is active", async () => {
+    mocks.roomMaybeSingle.mockResolvedValue({
+      data: { id: ROOM_ID, status: "recognizing" },
+      error: null,
+    });
+    mocks.jobOrder.mockResolvedValue({
+      data: [
+        {
+          id: "40000000-0000-4000-8000-000000000004",
+          image_id: "20000000-0000-4000-8000-000000000002",
+          status: "processing",
+          attempt_count: 1,
+        },
+        {
+          id: "50000000-0000-4000-8000-000000000005",
+          image_id: "30000000-0000-4000-8000-000000000003",
+          status: "queued",
+          attempt_count: 0,
+        },
+      ],
+      error: null,
+    });
+
+    await expect(loadRecognitionProgress(ROOM_ID)).resolves.toMatchObject({
+      roomStatus: "recognizing",
+      allTerminal: false,
+      reviewReady: false,
+    });
   });
 
   it("rejects an unauthenticated caller before using the service client", async () => {
