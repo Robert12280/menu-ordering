@@ -59,6 +59,13 @@ describe("HomePage", () => {
     expect(screen.queryByText("query_failed")).toBeNull();
   });
 
+  it("rethrows room access errors other than query failures", async () => {
+    const error = new OwnedRoomAccessError("not_found");
+    listOwnedRooms.mockRejectedValue(error);
+
+    await expect(HomePage()).rejects.toBe(error);
+  });
+
   it("rethrows unexpected room query errors", async () => {
     const error = new Error("programmer bug");
     listOwnedRooms.mockRejectedValue(error);
