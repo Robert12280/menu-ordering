@@ -16,6 +16,7 @@ import {
 } from "./lib/load-report";
 import {
   createCoalescedTrigger,
+  createSerialTask,
   type CoalescedTrigger,
   shouldDropInvalidation,
 } from "./lib/load-simulation";
@@ -49,7 +50,7 @@ interface JoinedClient {
   channel?: RealtimeChannel;
   latestSnapshot?: RoomSnapshot;
   invalidation?: CoalescedTrigger;
-  refreshTail: Promise<void>;
+  refresh?: () => Promise<void>;
 }
 
 interface AuthenticatedSession {
@@ -415,7 +416,6 @@ async function runScenario(environment: LocalEnvironment) {
     participantId: hostParticipantId,
     jar: hostJar,
     realtime: hostRealtime,
-    refreshTail: Promise.resolve(),
   });
 
   for (let index = 2; index <= CLIENT_COUNT; index += 1) {
@@ -440,7 +440,6 @@ async function runScenario(environment: LocalEnvironment) {
       participantId: joined.participantId,
       jar,
       realtime: await realtimeClient(environment, auth.session),
-      refreshTail: Promise.resolve(),
     });
   }
 
@@ -484,8 +483,8 @@ async function runScenario(environment: LocalEnvironment) {
       }
     }
   };
-  const refresh = (client: JoinedClient) => {
-    client.refreshTail = client.refreshTail.then(async () => {
+  for (const client of clients) {
+    client.refresh = createSerialTask(async () => {
       if (SIMULATED_RTT_MS > 0) await sleep(SIMULATED_RTT_MS);
       const snapshot = await jsonResponse<RoomSnapshot>(
         await appRequest(client.jar, `/api/rooms/${created.roomId}/snapshot`),
@@ -493,7 +492,10 @@ async function runScenario(environment: LocalEnvironment) {
       );
       recordSnapshot(client, snapshot, Date.now());
     });
-    return client.refreshTail;
+  }
+  const refresh = (client: JoinedClient) => {
+    if (!client.refresh) throw new Error(`Refresh unavailable for ${client.clientId}`);
+    return client.refresh();
   };
   for (const client of clients) {
     client.invalidation = createCoalescedTrigger(() => refresh(client), {
@@ -572,7 +574,6 @@ async function runScenario(environment: LocalEnvironment) {
   await sleep(SIMULATED_RTT_MS + 250);
   for (const client of clients) client.invalidation?.cancel();
   await Promise.all(clients.map((client) => refresh(client)));
-  await Promise.all(clients.map((client) => client.refreshTail));
 
   for (const client of clients) {
     const snapshot = client.latestSnapshot;

@@ -12,6 +12,18 @@ export interface CoalescedTrigger {
   cancel(): void;
 }
 
+export function createSerialTask<T>(task: () => Promise<T>) {
+  let tail = Promise.resolve<unknown>(undefined);
+  return () => {
+    const result = tail.then(task, task);
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+}
+
 function mixUint32(hash: number, value: number) {
   let mixed = hash ^ (value >>> 0);
   mixed = Math.imul(mixed, 0x85ebca6b);

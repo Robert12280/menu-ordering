@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createCoalescedTrigger,
+  createSerialTask,
   shouldDropInvalidation,
 } from "./load-simulation";
 
@@ -86,6 +87,20 @@ describe("createCoalescedTrigger", () => {
     completions.shift()!();
     trigger.cancel();
     await vi.runAllTimersAsync();
+    expect(task).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("createSerialTask", () => {
+  it("lets the next refresh run after the previous refresh rejects", async () => {
+    const task = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error("snapshot unavailable"))
+      .mockResolvedValueOnce("recovered");
+    const run = createSerialTask(task);
+
+    await expect(run()).rejects.toThrow("snapshot unavailable");
+    await expect(run()).resolves.toBe("recovered");
     expect(task).toHaveBeenCalledTimes(2);
   });
 });
