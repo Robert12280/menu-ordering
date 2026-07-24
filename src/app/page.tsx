@@ -1,6 +1,9 @@
 import Link from "next/link";
 import type { OwnedRoomSummary } from "@/features/rooms/domain/owned-room";
-import { listOwnedRooms } from "@/features/rooms/server/owned-rooms";
+import {
+  listOwnedRooms,
+  OwnedRoomAccessError,
+} from "@/features/rooms/server/owned-rooms";
 import { OwnedRoomList } from "@/features/rooms/ui/owned-room-list";
 
 export default async function HomePage() {
@@ -9,8 +12,12 @@ export default async function HomePage() {
 
   try {
     rooms = await listOwnedRooms();
-  } catch {
-    roomListUnavailable = true;
+  } catch (error) {
+    if (error instanceof OwnedRoomAccessError && error.code === "query_failed") {
+      roomListUnavailable = true;
+    } else {
+      throw error;
+    }
   }
 
   return (

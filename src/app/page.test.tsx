@@ -2,8 +2,14 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { listOwnedRooms } = vi.hoisted(() => ({ listOwnedRooms: vi.fn() }));
-vi.mock("@/features/rooms/server/owned-rooms", () => ({ listOwnedRooms }));
+vi.mock("@/features/rooms/server/owned-rooms", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/features/rooms/server/owned-rooms")
+  >();
+  return { ...actual, listOwnedRooms };
+});
 
+import { OwnedRoomAccessError } from "@/features/rooms/server/owned-rooms";
 import HomePage from "./page";
 
 describe("HomePage", () => {
@@ -41,7 +47,7 @@ describe("HomePage", () => {
   });
 
   it("keeps creation available when the room query fails", async () => {
-    listOwnedRooms.mockRejectedValue(new Error("database detail"));
+    listOwnedRooms.mockRejectedValue(new OwnedRoomAccessError("query_failed"));
 
     render(await HomePage());
 
@@ -50,6 +56,13 @@ describe("HomePage", () => {
     );
     expect(screen.getByRole("link", { name: "拍攝或上傳菜單" }))
       .toBeVisible();
-    expect(screen.queryByText("database detail")).toBeNull();
+    expect(screen.queryByText("query_failed")).toBeNull();
+  });
+
+  it("rethrows unexpected room query errors", async () => {
+    const error = new Error("programmer bug");
+    listOwnedRooms.mockRejectedValue(error);
+
+    await expect(HomePage()).rejects.toBe(error);
   });
 });
