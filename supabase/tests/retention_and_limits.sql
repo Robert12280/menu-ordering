@@ -1,6 +1,6 @@
 begin;
 
-select plan(35);
+select plan(36);
 
 select has_function(
   'public',
@@ -869,6 +869,19 @@ select is(
   ),
   false,
   'repeating finalize after deletion is a no-op not an error'
+);
+
+select set_config(
+  'request.jwt.claim.sub',
+  '81000000-0000-4000-8000-000000000001',
+  true
+);
+
+select throws_ok(
+  $$select public.room_snapshot('88888888-8888-4888-8888-888888888888'::uuid)$$,
+  'P2006',
+  'room not found',
+  'a former member sees not found after finalization deletes the room'
 );
 
 create temp table boundary_claim as

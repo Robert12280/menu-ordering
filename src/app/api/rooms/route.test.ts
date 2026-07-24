@@ -62,7 +62,12 @@ describe("POST /api/rooms", () => {
     const response = await POST(
       new Request("http://localhost:3000/api/rooms", {
         method: "POST",
-        headers: { "x-forwarded-for": "::ffff:198.51.100.7" },
+        headers: {
+          "content-type": "application/json",
+          host: "localhost:3000",
+          origin: "http://localhost:3000",
+          "x-forwarded-for": "::ffff:198.51.100.7",
+        },
       }),
     );
 
@@ -84,7 +89,12 @@ describe("POST /api/rooms", () => {
     const response = await POST(
       new Request("http://localhost:3000/api/rooms", {
         method: "POST",
-        headers: { "x-forwarded-for": "198.51.100.7" },
+        headers: {
+          "content-type": "application/json",
+          host: "localhost:3000",
+          origin: "http://localhost:3000",
+          "x-forwarded-for": "198.51.100.7",
+        },
       }),
     );
 
@@ -104,7 +114,12 @@ describe("POST /api/rooms", () => {
     const response = await POST(
       new Request("https://example.com/api/rooms", {
         method: "POST",
-        headers: { "x-forwarded-for": "198.51.100.7" },
+        headers: {
+          "content-type": "application/json",
+          host: "example.com",
+          origin: "https://example.com",
+          "x-forwarded-for": "198.51.100.7",
+        },
       }),
     );
 
@@ -121,7 +136,12 @@ describe("POST /api/rooms", () => {
     const response = await POST(
       new Request("http://localhost:3000/api/rooms", {
         method: "POST",
-        headers: { "x-forwarded-for": "198.51.100.7" },
+        headers: {
+          "content-type": "application/json",
+          host: "localhost:3000",
+          origin: "http://localhost:3000",
+          "x-forwarded-for": "198.51.100.7",
+        },
       }),
     );
 
@@ -129,5 +149,48 @@ describe("POST /api/rooms", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "room_creation_failed" },
     });
+  });
+
+  it.each([
+    [
+      "hostile Origin",
+      {
+        "content-type": "application/json",
+        host: "localhost:3000",
+        origin: "https://evil.test",
+      },
+      403,
+      "cross_origin_request",
+    ],
+    [
+      "missing Host",
+      {
+        "content-type": "application/json",
+        origin: "http://localhost:3000",
+      },
+      403,
+      "cross_origin_request",
+    ],
+    [
+      "wrong content-type",
+      {
+        "content-type": "text/plain",
+        host: "localhost:3000",
+        origin: "http://localhost:3000",
+      },
+      415,
+      "unsupported_media_type",
+    ],
+  ])("rejects %s before creating the room", async (_label, headers, status, code) => {
+    const response = await POST(
+      new Request("http://localhost:3000/api/rooms", {
+        method: "POST",
+        headers,
+      }),
+    );
+
+    expect(response.status).toBe(status);
+    await expect(response.json()).resolves.toEqual({ error: { code } });
+    expect(createRoom).not.toHaveBeenCalled();
   });
 });

@@ -5,11 +5,17 @@ import {
   RoomRateLimitError,
 } from "@/features/rooms/server/rooms";
 import { readServerEnv } from "@/lib/env/server";
+import {
+  assertMutationMetadata,
+  MutationGuardError,
+  mutationGuardResponse,
+} from "@/lib/http/mutation-guard";
 import { RequestIdentityError, requestKey } from "@/lib/security/request-identity";
 import { resolveServerRequestIp } from "@/lib/security/request-ip.server";
 
 export async function POST(request: Request) {
   try {
+    assertMutationMetadata(request, 0);
     const env = readServerEnv();
     const { client, userId } = await ensureAnonymousHostSession();
     const ipAddress = await resolveServerRequestIp(
@@ -32,6 +38,9 @@ export async function POST(request: Request) {
           headers: { "Retry-After": String(error.retryAfterSeconds) },
         },
       );
+    }
+    if (error instanceof MutationGuardError) {
+      return mutationGuardResponse(error);
     }
     if (error instanceof RequestIdentityError) {
       return NextResponse.json(
