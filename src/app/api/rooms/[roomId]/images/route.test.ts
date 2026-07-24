@@ -190,6 +190,38 @@ describe("POST /api/rooms/:roomId/images", () => {
     });
   });
 
+  it("logs only a fixed PostgREST category when upload reservation fails", async () => {
+    serviceRpc.mockResolvedValue({
+      data: null,
+      error: {
+        code: "PGRST202",
+        message: `schema cache leaked ${ROOM_ID} and secret-key`,
+        details: "sensitive database details",
+      },
+    });
+
+    const response = await POST(request(prepareBody), context());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "upload_reservation_failed" },
+    });
+    expect(safeLogger.error).toHaveBeenCalledWith(
+      "menu_image_reservation_failed",
+      {
+        roomId: ROOM_ID,
+        errorCode: "postgrest_schema_cache",
+        status: "failed",
+      },
+    );
+    expect(JSON.stringify(safeLogger.error.mock.calls)).not.toContain(
+      "secret-key",
+    );
+    expect(JSON.stringify(safeLogger.error.mock.calls)).not.toContain(
+      "sensitive database details",
+    );
+  });
+
   it("rejects an oversized declared body before reading or authenticating", async () => {
     const candidate = request(prepareBody);
     candidate.headers.set("content-length", "4097");

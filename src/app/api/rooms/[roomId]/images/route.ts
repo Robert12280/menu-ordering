@@ -65,6 +65,17 @@ function errorResponse(code: string, status: number) {
   return NextResponse.json({ error: { code } }, { status });
 }
 
+function reservationDiagnosticCode(code: unknown) {
+  if (code === "PGRST202") return "postgrest_schema_cache";
+  if (code === "PGRST000" || code === "PGRST001" || code === "PGRST002") {
+    return "postgrest_connection";
+  }
+  if (code === "42501") return "permission_denied";
+  if (code === "22023") return "invalid_room_state";
+  if (code === "P0001" || code === "23505") return "reservation_rejected";
+  return "database_error";
+}
+
 async function verifiedHostId(
   supabase: Awaited<ReturnType<typeof createUserScopedSupabaseClient>>,
   roomId: string,
@@ -215,6 +226,11 @@ export async function POST(request: Request, context: RouteContext) {
       if (reservationError?.message.includes("room_image_limit")) {
         return errorResponse("room_image_limit", 409);
       }
+      safeLogger.error("menu_image_reservation_failed", {
+        roomId,
+        errorCode: reservationDiagnosticCode(reservationError?.code),
+        status: "failed",
+      });
       return errorResponse("upload_reservation_failed", 500);
     }
 

@@ -155,18 +155,14 @@ SECRET_KEY="local-secret"
     expect(environment.RATE_LIMIT_HMAC_SECRET).toBe("rate-limit");
   });
 
-  it("waits until the reset RPC appears in the PostgREST OpenAPI schema", async () => {
+  it("waits until the reset RPC is callable through PostgREST", async () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ paths: { "/rooms": {} } })),
+        new Response(JSON.stringify({ code: "PGRST202" }), { status: 404 }),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            paths: { "/rpc/prepare_menu_image_upload": {} },
-          }),
-        ),
+        new Response(JSON.stringify({ code: "22023" }), { status: 400 }),
       );
     const sleep = vi.fn().mockResolvedValue(undefined);
 
@@ -178,15 +174,24 @@ SECRET_KEY="local-secret"
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenLastCalledWith(
+      "http://127.0.0.1:54321/rest/v1/rpc/prepare_menu_image_upload",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          p_room_id: null,
+          p_host_user_id: null,
+          p_image_id: null,
+        }),
+      }),
+    );
   });
 
   it("fails safely when the RPC schema misses its deadline", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({
-          paths: {},
-          message: "sensitive database details",
-        }),
+        JSON.stringify({ code: "PGRST202", message: "sensitive database details" }),
+        { status: 404 },
       ),
     );
     let clock = 0;

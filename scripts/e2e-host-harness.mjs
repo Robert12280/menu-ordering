@@ -107,22 +107,27 @@ export async function waitForRpcSchema(
       requestTimeoutMs,
     );
     try {
-      const response = await fetchImpl(`${apiUrl}/rest/v1/`, {
-        headers: {
-          apikey: secretKey,
-          authorization: `Bearer ${secretKey}`,
+      const response = await fetchImpl(
+        `${apiUrl}/rest/v1/rpc/prepare_menu_image_upload`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            p_room_id: null,
+            p_host_user_id: null,
+            p_image_id: null,
+          }),
+          headers: {
+            apikey: secretKey,
+            authorization: `Bearer ${secretKey}`,
+            "content-type": "application/json",
+          },
+          signal: controller.signal,
         },
-        signal: controller.signal,
-      });
-      if (response.ok) {
-        const schema = await response.json().catch(() => null);
-        if (
-          schema?.paths &&
-          Object.hasOwn(schema.paths, "/rpc/prepare_menu_image_upload")
-        ) {
-          console.log("Local PostgREST RPC schema is ready.");
-          return;
-        }
+      );
+      const result = await response.json().catch(() => null);
+      if (result?.code === "22023") {
+        console.log("Local PostgREST RPC schema is ready.");
+        return;
       }
     } catch {
       // A reset can briefly close the connection while PostgREST reloads.
