@@ -45,7 +45,7 @@ const room = {
   status: "recognizing",
   createdAt: "2026-07-24T01:00:00.000Z",
   lastActivityAt: "2026-07-24T03:00:00.000Z",
-  expiresAt: "2027-07-25T03:00:00.000Z",
+  expiresAt: "2999-07-25T03:00:00.000Z",
 };
 
 describe("ResumeRoomPage", () => {
@@ -107,6 +107,52 @@ describe("ResumeRoomPage", () => {
 
     expect(screen.getByRole("heading", { name: "房間已過期" })).toBeVisible();
     expect(mocks.loadRecognitionProgress).not.toHaveBeenCalled();
+  });
+
+  it("throws a controlled error for an invalid expiry time", async () => {
+    mocks.getOwnedRoom.mockResolvedValue({ ...room, expiresAt: "not-a-date" });
+
+    await expect(
+      ResumeRoomPage({ params: Promise.resolve({ roomId: ROOM_ID }) }),
+    ).rejects.toThrow("Invalid room expiration time");
+    expect(mocks.loadRecognitionProgress).not.toHaveBeenCalled();
+  });
+
+  it("renders expired when recognition progress races to expired", async () => {
+    mocks.loadRecognitionProgress.mockResolvedValue({
+      roomId: ROOM_ID,
+      roomStatus: "expired",
+      pages: [],
+      allTerminal: true,
+      reviewReady: false,
+    });
+
+    render(
+      await ResumeRoomPage({
+        params: Promise.resolve({ roomId: ROOM_ID }),
+      }),
+    );
+
+    expect(screen.getByRole("heading", { name: "房間已過期" })).toBeVisible();
+  });
+
+  it.each([
+    ["reviewing", `/rooms/${ROOM_ID}/review`],
+    ["open", `/rooms/${ROOM_ID}`],
+    ["locked", `/rooms/${ROOM_ID}`],
+  ] as const)("redirects when recognition progress races to %s", async (status, target) => {
+    mocks.loadRecognitionProgress.mockResolvedValue({
+      roomId: ROOM_ID,
+      roomStatus: status,
+      pages: [],
+      allTerminal: true,
+      reviewReady: true,
+    });
+
+    await expect(
+      ResumeRoomPage({ params: Promise.resolve({ roomId: ROOM_ID }) }),
+    ).rejects.toThrow(`NEXT_REDIRECT:${target}`);
+    expect(mocks.redirect).toHaveBeenCalledWith(target);
   });
 
   it("uses not found for a missing or RLS-hidden room", async () => {

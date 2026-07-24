@@ -10,6 +10,24 @@ interface ResumeRoomPageProps {
   params: Promise<{ roomId: string }>;
 }
 
+function ExpiredRoom() {
+  return (
+    <main className="page-shell">
+      <p className="eyebrow">410 · 房間已到期</p>
+      <h1>房間已過期</h1>
+      <p>菜單、成員與點餐資料已進入清理流程，無法再開啟。</p>
+    </main>
+  );
+}
+
+function isExpired(expiresAt: string) {
+  const expiresAtTime = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresAtTime)) {
+    throw new Error("Invalid room expiration time");
+  }
+  return expiresAtTime <= Date.now();
+}
+
 export default async function ResumeRoomPage({
   params,
 }: ResumeRoomPageProps) {
@@ -25,17 +43,7 @@ export default async function ResumeRoomPage({
     throw error;
   }
 
-  const isExpired =
-    room.status === "expired" || new Date(room.expiresAt).getTime() <= Date.now();
-  if (isExpired) {
-    return (
-      <main className="page-shell">
-        <p className="eyebrow">410 · 房間已到期</p>
-        <h1>房間已過期</h1>
-        <p>菜單、成員與點餐資料已進入清理流程，無法再開啟。</p>
-      </main>
-    );
-  }
+  if (room.status === "expired" || isExpired(room.expiresAt)) return <ExpiredRoom />;
 
   if (room.status === "reviewing") redirect(`/rooms/${roomId}/review`);
   if (room.status === "open" || room.status === "locked") {
@@ -43,6 +51,13 @@ export default async function ResumeRoomPage({
   }
 
   const progress = await loadRecognitionProgress(roomId);
+  if (progress.roomStatus === "expired") return <ExpiredRoom />;
+  if (progress.roomStatus === "reviewing") {
+    redirect(`/rooms/${roomId}/review`);
+  }
+  if (progress.roomStatus === "open" || progress.roomStatus === "locked") {
+    redirect(`/rooms/${roomId}`);
+  }
 
   return (
     <main className="page-shell">
