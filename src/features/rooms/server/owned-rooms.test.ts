@@ -114,6 +114,13 @@ describe("owned rooms", () => {
     expect(builder.eq).toHaveBeenCalledWith("id", ROOM_ID);
   });
 
+  it("maps single-room query failures without leaking the database error", async () => {
+    const builder = queryResult({ data: null, error: { code: "42501" } });
+    const { client } = clientFor(builder);
+    await expect(getOwnedRoom(ROOM_ID, { client: client as never }))
+      .rejects.toEqual(new OwnedRoomAccessError("query_failed"));
+  });
+
   it("uses the same not-found result for an invalid id and an RLS-hidden room", async () => {
     const hidden = queryResult({ data: null, error: null });
     const { client } = clientFor(hidden);
