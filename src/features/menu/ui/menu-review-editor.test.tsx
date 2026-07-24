@@ -202,7 +202,9 @@ describe("MenuReviewEditor", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已發布");
     expect(
       (screen.getByLabelText("邀請連結") as HTMLInputElement).value,
-    ).toContain("/join?token=");
+    ).toBe(
+      `${window.location.origin}/join/0123456789abcdef0123456789abcdef`,
+    );
     expect(screen.getByRole("img", { name: "房間邀請 QR Code" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "前往房間" }));
     expect(onPublished).toHaveBeenCalledWith(`/rooms/${ROOM_ID}`);
@@ -431,7 +433,9 @@ describe("MenuReviewEditor", () => {
 
     expect(
       (await screen.findByLabelText("邀請連結") as HTMLInputElement).value,
-    ).toContain("0123456789abcdef0123456789abcdef");
+    ).toBe(
+      `${window.location.origin}/join/0123456789abcdef0123456789abcdef`,
+    );
     expect(
       await screen.findByRole("img", { name: "房間邀請 QR Code" }),
     ).toBeVisible();

@@ -140,7 +140,7 @@ export function MenuReviewEditor({
         return;
       }
 
-      const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(inviteToken)}`;
+      const inviteUrl = `${window.location.origin}/join/${encodeURIComponent(inviteToken)}`;
       setPublishedInvite({ roomId, inviteToken, inviteUrl });
       setRecoveryCheckedRoomId(roomId);
       void QRCode.toString(inviteUrl, { type: "svg" }).then(
@@ -321,7 +321,7 @@ export function MenuReviewEditor({
   }
 
   async function preparePublishedInvite(inviteToken: string) {
-    const inviteUrl = `${window.location.origin}/rooms/${roomId}/join?token=${encodeURIComponent(inviteToken)}`;
+    const inviteUrl = `${window.location.origin}/join/${encodeURIComponent(inviteToken)}`;
     setPublishedInvite({ roomId, inviteToken, inviteUrl });
     setRecoveryCheckedRoomId(roomId);
     setErrorMessage(undefined);
