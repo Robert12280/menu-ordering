@@ -14,6 +14,12 @@ import {
   type MutationConfirmation,
   type MutationObservation,
 } from "./lib/load-report";
+import {
+  createCoalescedTrigger,
+  type CoalescedTrigger,
+  shouldDropInvalidation,
+} from "./lib/load-simulation";
+import { waitForRpcSchema } from "./e2e-host-harness.mjs";
 import type { RoomSnapshot } from "../src/features/rooms/domain/room-snapshot";
 import type { Database } from "../src/types/database";
 
@@ -42,7 +48,7 @@ interface JoinedClient {
   realtime: SupabaseClient<Database>;
   channel?: RealtimeChannel;
   latestSnapshot?: RoomSnapshot;
-  refreshTimer?: ReturnType<typeof setTimeout>;
+  invalidation?: CoalescedTrigger;
   refreshTail: Promise<void>;
 }
 
@@ -374,12 +380,14 @@ function mutationId(clientIndex: number, mutationIndex: number) {
   return `90000000-0000-4000-8000-${suffix}`;
 }
 
-function seededRandom(seed = 0x5eed1234) {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 0x1_0000_0000;
-  };
+function broadcastRoomVersion(value: unknown) {
+  if (typeof value !== "object" || value === null) return 0;
+  const payload = (value as { payload?: unknown }).payload;
+  if (typeof payload !== "object" || payload === null) return 0;
+  const version = (payload as { version?: unknown }).version;
+  return typeof version === "number" && Number.isSafeInteger(version)
+    ? version
+    : 0;
 }
 
 async function runScenario(environment: LocalEnvironment) {
@@ -487,11 +495,14 @@ async function runScenario(environment: LocalEnvironment) {
     });
     return client.refreshTail;
   };
-  const random = seededRandom();
-
+  for (const client of clients) {
+    client.invalidation = createCoalescedTrigger(() => refresh(client), {
+      delayMs: 20,
+    });
+  }
   await Promise.all(
     clients.map(
-      (client) =>
+      (client, clientIndex) =>
         new Promise<void>((resolveSubscription, rejectSubscription) => {
           const timeout = setTimeout(
             () => rejectSubscription(new Error(`Realtime subscription timed out for ${client.clientId}`)),
@@ -499,13 +510,17 @@ async function runScenario(environment: LocalEnvironment) {
           );
           client.channel = client.realtime
             .channel(`room:${created.roomId}`, { config: { private: true } })
-            .on("broadcast", { event: "room_changed" }, () => {
-              if (random() < SIMULATED_PACKET_LOSS) return;
-              if (client.refreshTimer) clearTimeout(client.refreshTimer);
-              client.refreshTimer = setTimeout(() => {
-                client.refreshTimer = undefined;
-                void refresh(client);
-              }, 20);
+            .on("broadcast", { event: "room_changed" }, (value) => {
+              if (
+                shouldDropInvalidation({
+                  clientIndex,
+                  roomVersion: broadcastRoomVersion(value),
+                  packetLoss: SIMULATED_PACKET_LOSS,
+                })
+              ) {
+                return;
+              }
+              client.invalidation?.run();
             })
             .subscribe((status) => {
               if (status === "SUBSCRIBED") {
@@ -555,6 +570,7 @@ async function runScenario(environment: LocalEnvironment) {
   );
 
   await sleep(SIMULATED_RTT_MS + 250);
+  for (const client of clients) client.invalidation?.cancel();
   await Promise.all(clients.map((client) => refresh(client)));
   await Promise.all(clients.map((client) => client.refreshTail));
 
@@ -596,7 +612,7 @@ async function runScenario(environment: LocalEnvironment) {
 
   await Promise.all(
     clients.map(async (client) => {
-      if (client.refreshTimer) clearTimeout(client.refreshTimer);
+      client.invalidation?.cancel();
       if (client.channel) await client.realtime.removeChannel(client.channel);
     }),
   );
@@ -616,15 +632,7 @@ async function main() {
     const environment = parseStatus(
       supabaseCommand(["status", "--output", "env"], true),
     );
-    await waitFor("local PostgREST", async () => {
-      const response = await fetch(`${environment.apiUrl}/rest/v1/`, {
-        headers: {
-          apikey: environment.secretKey,
-          authorization: `Bearer ${environment.secretKey}`,
-        },
-      });
-      return response.ok;
-    });
+    await waitForRpcSchema(environment.apiUrl, environment.secretKey);
     application = startApplication(environment);
     await waitFor("local Next.js application", async () => {
       const response = await fetch(APP_ORIGIN);

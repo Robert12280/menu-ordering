@@ -63,7 +63,7 @@ export function buildLoadReport(evidence: LoadRunEvidence): LoadReport {
     );
   }
   const missingConfirmationIds = [...expected]
-    .filter((mutationId) => (confirmationCounts.get(mutationId) ?? 0) !== 1)
+    .filter((mutationId) => (confirmationCounts.get(mutationId) ?? 0) === 0)
     .sort();
   const duplicateConfirmationIds = duplicateValues(confirmationIds);
 

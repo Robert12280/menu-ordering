@@ -63,6 +63,7 @@ describe("buildLoadReport", () => {
 
     const report = buildLoadReport(evidence);
 
+    expect(report.missingConfirmationIds).toEqual([]);
     expect(report.duplicateConfirmationIds).toEqual(["mutation-1"]);
     expect(report.accepted).toBe(false);
   });
