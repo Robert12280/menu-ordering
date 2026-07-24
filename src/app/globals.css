@@ -58,6 +58,15 @@ body {
   background: transparent;
 }
 
+.privacy-action {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  color: #633017;
+  font-weight: 700;
+}
+
 a:focus-visible {
   outline: 3px solid #16697a;
   outline-offset: 3px;
@@ -93,6 +102,11 @@ a:focus-visible {
 .join-room-form [role="alert"] {
   color: #9b1c1c;
   font-weight: 700;
+}
+
+.menu-upload-form button,
+.menu-upload-form input[type="file"] {
+  min-height: 44px;
 }
 
 .menu-review-editor {

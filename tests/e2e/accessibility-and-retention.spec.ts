@@ -1,0 +1,251 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { waitForRecognitionCompletion } from "../support/recognition-progress-wait";
+import { mockMenuImages } from "./fixtures/mock-recognition";
+
+test.setTimeout(180_000);
+
+function localSql(statement: string) {
+  const apiUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!apiUrl) throw new Error("Local Supabase E2E environment is required");
+  const parsed = new URL(apiUrl);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
+    throw new Error("Acceptance E2E refuses a non-local Supabase URL");
+  }
+  return execFileSync(
+    "docker",
+    [
+      "exec",
+      "-i",
+      process.env.SUPABASE_DB_CONTAINER ?? "supabase_db_menu-ordering-mvp",
+      "psql",
+      "-U",
+      "postgres",
+      "-d",
+      "postgres",
+      "-At",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-c",
+      statement,
+    ],
+    { encoding: "utf8" },
+  ).trim();
+}
+
+async function tabTo(page: Page, target: Locator, limit = 80) {
+  await expect(target).toBeVisible();
+  for (let index = 0; index < limit; index += 1) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("keyboard_target_not_reached");
+}
+
+async function expectNoHorizontalScroll(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+}
+
+async function expectMinimumTarget(locator: Locator) {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+}
+
+test("keyboard-only host journey remains accessible from upload through lock", async ({
+  page,
+}) => {
+  const imageResponses: string[] = [];
+  page.on("response", async (response) => {
+    const request = response.request();
+    if (!/^\/api\/rooms\/[^/]+\/images$/u.test(new URL(response.url()).pathname)) {
+      return;
+    }
+    let action = "unknown";
+    let errorCode = "";
+    try {
+      const candidate = Reflect.get(request.postDataJSON(), "action");
+      if (candidate === "prepare" || candidate === "confirm" || candidate === "abort") {
+        action = candidate;
+      }
+    } catch {
+      // Diagnostics intentionally never copy the request body.
+    }
+    if (response.status() >= 400) {
+      try {
+        const body = (await response.json()) as unknown;
+        const candidate = Reflect.get(
+          Reflect.get(body as object, "error") as object,
+          "code",
+        );
+        if (typeof candidate === "string" && /^[a-z0-9_]+$/u.test(candidate)) {
+          errorCode = `:${candidate}`;
+        }
+      } catch {
+        errorCode = ":unavailable";
+      }
+    }
+    const diagnostic = `${action}:${response.status()}${errorCode}`;
+    imageResponses.push(diagnostic);
+    console.log(`Acceptance image response ${diagnostic}`);
+  });
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/");
+
+  const privacyLink = page.getByRole("link", { name: "隱私說明" });
+  await expect(privacyLink).toHaveAttribute("href", "/privacy");
+  await expectMinimumTarget(privacyLink);
+  await expectNoHorizontalScroll(page);
+
+  const uploadLink = page.getByRole("link", { name: "拍攝或上傳菜單" });
+  await tabTo(page, uploadLink);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/rooms\/new$/u);
+
+  const fileInput = page.getByLabel("選擇菜單圖片");
+  await fileInput.setInputFiles(await mockMenuImages(page));
+  const uploadButton = page.getByRole("button", { name: "建立房間並上傳" });
+  await expectMinimumTarget(uploadButton);
+  await tabTo(page, uploadButton);
+  await page.keyboard.press("Enter");
+
+  const progress = page.getByRole("region", { name: "菜單辨識進度" });
+  const uploadError = page.locator("form.menu-upload-form").getByRole("alert");
+  const uploadOutcome = await Promise.race([
+    progress.waitFor({ state: "visible" }).then(() => "progress"),
+    uploadError.waitFor({ state: "visible" }).then(() => "error"),
+  ]);
+  expect(
+    uploadOutcome,
+    `upload failed (${imageResponses.join(",") || "no image response"})`,
+  ).toBe("progress");
+  const pages = [1, 2].map((position) =>
+    progress.getByTestId(`recognition-page-${position}`),
+  );
+  await Promise.all(
+    pages.map((pageProgress, index) =>
+      waitForRecognitionCompletion({
+        pageNumber: index + 1,
+        timeoutMs: 60_000,
+        read: async () => ({
+          status: await pageProgress.getAttribute("data-status"),
+          attemptCount: await pageProgress.getAttribute("data-attempt-count"),
+        }),
+      }),
+    ),
+  );
+
+  const reviewLink = progress.getByRole("link", { name: "檢查辨識結果" });
+  await tabTo(page, reviewLink);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "檢查並發布菜單" }),
+  ).toBeVisible({ timeout: 30_000 });
+
+  const price = page.getByLabel("品項 1 價格（TWD 整數）");
+  await tabTo(page, price);
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("55");
+  const warning = page.getByRole("checkbox", {
+    name: /已處理：.*找不到.*價格/u,
+  });
+  await tabTo(page, warning);
+  await page.keyboard.press("Space");
+
+  const publish = page.getByRole("button", { name: "發布菜單" });
+  await tabTo(page, publish);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("img", { name: "房間邀請 QR Code" }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expectNoHorizontalScroll(page);
+
+  const enterRoom = page.getByRole("button", { name: "前往房間" });
+  await tabTo(page, enterRoom);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "點餐房" })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const item = page.getByRole("button", { name: /自訂 木瓜牛奶/u });
+  await expectMinimumTarget(item);
+  await tabTo(page, item);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "自訂木瓜牛奶" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(item).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  const addOrder = page.getByRole("button", { name: "加入我的點餐" });
+  await tabTo(page, addOrder);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "自訂木瓜牛奶" })).toBeHidden();
+
+  await page.context().setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const offlineStatus = page.getByRole("status").filter({ hasText: "離線" });
+  await expect(offlineStatus).toBeVisible();
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(offlineStatus).toBeHidden({ timeout: 30_000 });
+  await expect(page.getByText("同步中", { exact: true })).toHaveCount(0);
+
+  const lock = page.getByRole("button", { name: "結束點餐" });
+  await tabTo(page, lock);
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("button", { name: "確認結束" });
+  await tabTo(page, confirm);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "點餐結算" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page).toHaveURL(/\/summary$/u);
+  await expectNoHorizontalScroll(page);
+
+  const unnamedControls = await page
+    .locator("button:visible, a:visible, input:visible")
+    .evaluateAll((controls) =>
+      controls.filter((control) => {
+        const name =
+          control.getAttribute("aria-label") ??
+          control.getAttribute("title") ??
+          control.textContent ??
+          (control instanceof HTMLInputElement ? control.value : "");
+        return name.trim().length === 0;
+      }).length,
+    );
+  expect(unnamedControls).toBe(0);
+});
+
+test("expired room exposes the 410 state without leaking its former contents", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const created = await page.evaluate(async () => {
+    const response = await fetch("/api/rooms", { method: "POST" });
+    return {
+      status: response.status,
+      body: (await response.json()) as { roomId?: string },
+    };
+  });
+  expect(created.status).toBe(201);
+  const roomId = created.body.roomId!;
+  localSql(
+    `update public.rooms set status = 'expired', expires_at = now() - interval '1 minute' where id = '${roomId}'::uuid;`,
+  );
+
+  const apiResponse = await page.request.get(`/api/rooms/${roomId}/snapshot`);
+  expect(apiResponse.status()).toBe(410);
+  expect(await apiResponse.json()).toEqual({ error: { code: "room_expired" } });
+
+  await page.goto(`/rooms/${roomId}`);
+  await expect(page.getByRole("heading", { name: "房間已過期" })).toBeVisible();
+  await expect(page.getByText(/菜單、成員與點餐資料已進入清理流程/u)).toBeVisible();
+  await expect(page.getByText("木瓜牛奶")).toHaveCount(0);
+});

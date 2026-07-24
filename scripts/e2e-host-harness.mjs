@@ -36,6 +36,7 @@ export function createHostPlaywrightEnvironment({
   apiUrl,
   baseEnvironment = process.env,
   publishableKey,
+  rateLimitSecret,
   secretKey,
   workerSecret,
 }) {
@@ -47,6 +48,7 @@ export function createHostPlaywrightEnvironment({
     SUPABASE_SECRET_KEY: secretKey,
     APP_INTERNAL_URL: "http://127.0.0.1:3000",
     RECOGNITION_WORKER_SECRET: workerSecret,
+    RATE_LIMIT_HMAC_SECRET: rateLimitSecret,
     MENU_EXTRACTOR: "fake",
   };
 }
@@ -307,6 +309,7 @@ async function main() {
 
     temporaryDirectory = mkdtempSync(join(tmpdir(), "menu-host-e2e-"));
     const workerSecret = createWorkerSecret();
+    const rateLimitSecret = createWorkerSecret();
     const functionEnvFile = writeEdgeFunctionEnvironment(
       temporaryDirectory,
       workerSecret,
@@ -326,6 +329,7 @@ async function main() {
         env: createHostPlaywrightEnvironment({
           apiUrl: status.API_URL,
           publishableKey,
+          rateLimitSecret,
           secretKey,
           workerSecret,
         }),

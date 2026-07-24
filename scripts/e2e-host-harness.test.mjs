@@ -146,11 +146,13 @@ SECRET_KEY="local-secret"
       apiUrl: "http://127.0.0.1:54321",
       baseEnvironment: { HOST_E2E_REUSE_SERVER: "1" },
       publishableKey: "publishable",
+      rateLimitSecret: "rate-limit",
       secretKey: "secret",
       workerSecret: "worker",
     });
 
     expect(environment.HOST_E2E_REUSE_SERVER).toBe("0");
+    expect(environment.RATE_LIMIT_HMAC_SECRET).toBe("rate-limit");
   });
 
   it("waits until the reset RPC appears in the PostgREST OpenAPI schema", async () => {

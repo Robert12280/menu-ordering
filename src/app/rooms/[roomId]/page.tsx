@@ -22,6 +22,15 @@ export default async function RoomPage({ params }: RoomPageProps) {
   try {
     snapshot = await getRoomSnapshot(roomId);
   } catch (error) {
+    if (error instanceof RoomSnapshotError && error.code === "expired") {
+      return (
+        <main className="page-shell">
+          <p className="eyebrow">410 · 房間已到期</p>
+          <h1>房間已過期</h1>
+          <p>菜單、成員與點餐資料已進入清理流程，無法再開啟。</p>
+        </main>
+      );
+    }
     if (error instanceof RoomSnapshotError) notFound();
     throw error;
   }

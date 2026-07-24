@@ -303,8 +303,11 @@ describe("getRoomSnapshot", () => {
     );
   });
 
-  it("rejects expired rooms after validating the RPC snapshot", async () => {
-    rpc.mockResolvedValue({ data: rpcSnapshot("expired"), error: null });
+  it("rejects an expired room before requiring its deleted menu payload", async () => {
+    rpc.mockResolvedValue({
+      data: { ...rpcSnapshot("expired"), menu: null },
+      error: null,
+    });
 
     await expect(getRoomSnapshot(ROOM_ID)).rejects.toEqual(
       new RoomSnapshotError("expired"),

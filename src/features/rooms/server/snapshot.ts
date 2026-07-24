@@ -11,6 +11,10 @@ const roomStatusSchema = z.enum([
   "expired",
 ]);
 
+const expiredRoomDocumentSchema = z.object({
+  room: z.object({ status: z.literal("expired") }),
+});
+
 const menuOptionSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
@@ -170,12 +174,11 @@ export async function getRoomSnapshot(roomId: string): Promise<RoomSnapshot> {
     throw new RoomSnapshotError("snapshot_failed");
   }
   if (rpcResult.error) throw mapRpcError(rpcResult.error);
-
-  const document = parseRoomSnapshotDocument(rpcResult.data);
-  if (document.snapshot.status === "expired") {
+  if (expiredRoomDocumentSchema.safeParse(rpcResult.data).success) {
     throw new RoomSnapshotError("expired");
   }
 
+  const document = parseRoomSnapshotDocument(rpcResult.data);
   return document.snapshot;
 }
 

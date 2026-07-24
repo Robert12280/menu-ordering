@@ -1,4 +1,4 @@
-import { safeLogger } from "../../../src/lib/observability/safe-logger";
+import { safeLogger } from "../../../src/lib/observability/safe-logger.ts";
 
 export interface CleanupClaim {
   roomId: string;

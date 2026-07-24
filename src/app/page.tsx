@@ -12,6 +12,9 @@ export default function HomePage() {
       <Link className="secondary-action" href="/join">
         輸入房間代碼
       </Link>
+      <Link className="privacy-action" href="/privacy">
+        隱私說明
+      </Link>
     </main>
   );
 }
