@@ -258,7 +258,10 @@ export function MenuUploadForm() {
     setUploadedCount(0);
 
     try {
-      const roomResponse = await fetch("/api/rooms", { method: "POST" });
+      const roomResponse = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+      });
       const room = await readSuccessfulJson<RoomResponse>(roomResponse);
       setRoomId(room.roomId);
       roomIdRef.current = room.roomId;

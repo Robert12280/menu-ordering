@@ -215,6 +215,7 @@ describe("MenuUploadForm", () => {
     expect(normalizeImage).toHaveBeenCalledWith(file);
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/rooms", {
       method: "POST",
+      headers: { "content-type": "application/json" },
     });
     expect(fetchMock.mock.calls[1][0]).toBe("/api/rooms/room-id/images");
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({

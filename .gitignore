@@ -10,3 +10,5 @@ eval/menu/generated/
 artifacts/menu-eval/
 artifacts/load-room/*
 !artifacts/load-room/.gitkeep
+.env.local
+.env.edge.local
