@@ -67,7 +67,7 @@ export function RecognitionResume({
 }: {
   initialProgress: HostRecognitionProgress;
 }) {
-  const { replace } = useRouter();
+  const { refresh, replace } = useRouter();
   const [progress, setProgress] = useState(initialProgress);
   const [updateFailed, setUpdateFailed] = useState(false);
 
@@ -102,6 +102,12 @@ export function RecognitionResume({
         const response = await fetch(
           `/api/rooms/${initialProgress.roomId}/recognition`,
         );
+        if (response.status === 404) {
+          if (cancelled || generation !== requestGeneration) return;
+          clearTimer();
+          refresh();
+          return;
+        }
         if (!response.ok) throw new Error("progress_failed");
         const next: unknown = await response.json();
         if (cancelled || generation !== requestGeneration) return;
@@ -113,6 +119,9 @@ export function RecognitionResume({
         setUpdateFailed(false);
         if (next.roomStatus === "open" || next.roomStatus === "locked") {
           replace(`/rooms/${initialProgress.roomId}`);
+        } else if (next.roomStatus === "expired") {
+          clearTimer();
+          refresh();
         } else if (isActive(next.roomStatus)) {
           schedule(500);
         }
@@ -141,11 +150,14 @@ export function RecognitionResume({
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [initialProgress.roomId, initialProgress.roomStatus, replace]);
+  }, [initialProgress.roomId, initialProgress.roomStatus, refresh, replace]);
 
   if (progress.pages.length === 0) {
     return (
       <div className="recognition-resume">
+        {updateFailed ? (
+          <p role="alert">進度暫時無法更新，將自動重試。</p>
+        ) : null}
         <p>這個房間沒有可恢復的辨識工作。</p>
         <Link className="primary-action" href="/rooms/new">
           重新建立房間
