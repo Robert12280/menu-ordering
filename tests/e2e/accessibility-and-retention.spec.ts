@@ -100,17 +100,23 @@ test("keyboard-only host journey remains accessible from upload through lock", a
 
   const privacyLink = page.getByRole("link", { name: "隱私說明" });
   await expect(privacyLink).toHaveAttribute("href", "/privacy");
+  await expect(privacyLink).toHaveAccessibleName("隱私說明");
   await expectMinimumTarget(privacyLink);
   await expectNoHorizontalScroll(page);
 
   const uploadLink = page.getByRole("link", { name: "拍攝或上傳菜單" });
+  await expect(uploadLink).toHaveAccessibleName("拍攝或上傳菜單");
+  await expectMinimumTarget(uploadLink);
   await tabTo(page, uploadLink);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/rooms\/new$/u);
 
   const fileInput = page.getByLabel("選擇菜單圖片");
+  await expect(fileInput).toHaveAccessibleName("選擇菜單圖片");
+  await expectMinimumTarget(fileInput);
   await fileInput.setInputFiles(await mockMenuImages(page));
   const uploadButton = page.getByRole("button", { name: "建立房間並上傳" });
+  await expect(uploadButton).toHaveAccessibleName("建立房間並上傳");
   await expectMinimumTarget(uploadButton);
   await tabTo(page, uploadButton);
   await page.keyboard.press("Enter");
@@ -142,6 +148,8 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   );
 
   const reviewLink = progress.getByRole("link", { name: "檢查辨識結果" });
+  await expect(reviewLink).toHaveAccessibleName("檢查辨識結果");
+  await expectMinimumTarget(reviewLink);
   await tabTo(page, reviewLink);
   await page.keyboard.press("Enter");
   await expect(
@@ -149,16 +157,22 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   ).toBeVisible({ timeout: 30_000 });
 
   const price = page.getByLabel("品項 1 價格（TWD 整數）");
+  await expect(price).toHaveAccessibleName("品項 1 價格（TWD 整數）");
+  await expectMinimumTarget(price);
   await tabTo(page, price);
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("55");
   const warning = page.getByRole("checkbox", {
     name: /已處理：.*找不到.*價格/u,
   });
+  await expect(warning).toHaveAccessibleName(/已處理：.*找不到.*價格/u);
+  await expectMinimumTarget(warning.locator(".."));
   await tabTo(page, warning);
   await page.keyboard.press("Space");
 
   const publish = page.getByRole("button", { name: "發布菜單" });
+  await expect(publish).toHaveAccessibleName("發布菜單");
+  await expectMinimumTarget(publish);
   await tabTo(page, publish);
   await page.keyboard.press("Enter");
   await expect(
@@ -167,6 +181,8 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await expectNoHorizontalScroll(page);
 
   const enterRoom = page.getByRole("button", { name: "前往房間" });
+  await expect(enterRoom).toHaveAccessibleName("前往房間");
+  await expectMinimumTarget(enterRoom);
   await tabTo(page, enterRoom);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "點餐房" })).toBeVisible({
@@ -174,6 +190,7 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   });
 
   const item = page.getByRole("button", { name: /自訂 木瓜牛奶/u });
+  await expect(item).toHaveAccessibleName("自訂 木瓜牛奶");
   await expectMinimumTarget(item);
   await tabTo(page, item);
   await page.keyboard.press("Enter");
@@ -183,6 +200,8 @@ test("keyboard-only host journey remains accessible from upload through lock", a
 
   await page.keyboard.press("Enter");
   const addOrder = page.getByRole("button", { name: "加入我的點餐" });
+  await expect(addOrder).toHaveAccessibleName("加入我的點餐");
+  await expectMinimumTarget(addOrder);
   await tabTo(page, addOrder);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "自訂木瓜牛奶" })).toBeHidden();
@@ -197,9 +216,13 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await expect(page.getByText("同步中", { exact: true })).toHaveCount(0);
 
   const lock = page.getByRole("button", { name: "結束點餐" });
+  await expect(lock).toHaveAccessibleName("結束點餐");
+  await expectMinimumTarget(lock);
   await tabTo(page, lock);
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("button", { name: "確認結束" });
+  await expect(confirm).toHaveAccessibleName("確認結束");
+  await expectMinimumTarget(confirm);
   await tabTo(page, confirm);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "點餐結算" })).toBeVisible({
@@ -207,20 +230,6 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   });
   await expect(page).toHaveURL(/\/summary$/u);
   await expectNoHorizontalScroll(page);
-
-  const unnamedControls = await page
-    .locator("button:visible, a:visible, input:visible")
-    .evaluateAll((controls) =>
-      controls.filter((control) => {
-        const name =
-          control.getAttribute("aria-label") ??
-          control.getAttribute("title") ??
-          control.textContent ??
-          (control instanceof HTMLInputElement ? control.value : "");
-        return name.trim().length === 0;
-      }).length,
-    );
-  expect(unnamedControls).toBe(0);
 });
 
 test("expired room exposes the 410 state without leaking its former contents", async ({

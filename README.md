@@ -38,6 +38,7 @@ SUPABASE_SECRET_KEY=<本機 secret 或 service-role key>
 APP_INTERNAL_URL=http://127.0.0.1:3000
 RECOGNITION_WORKER_SECRET=<自行產生且只供本機使用的隨機字串>
 CLEANUP_CRON_SECRET=<自行產生且只供 cleanup cron / 手動修復使用的隨機字串>
+RATE_LIMIT_HMAC_SECRET=<獨立產生的高熵隨機字串，不得與其他 secret 共用>
 MENU_EXTRACTOR=fake
 ```
 

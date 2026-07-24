@@ -109,6 +109,12 @@ a:focus-visible {
   min-height: 44px;
 }
 
+.menu-upload-form [role="region"] a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
+
 .menu-review-editor {
   display: grid;
   gap: 1rem;
