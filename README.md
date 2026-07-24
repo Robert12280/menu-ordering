@@ -8,7 +8,7 @@
 - npm 11（目前驗證版本：11.6.2）
 - Next.js 16、React 19、TypeScript 6 以下
 - Supabase CLI 2.109、PostgreSQL 17
-- Playwright 1.61（Chromium）
+- Playwright 1.61（Chromium、WebKit）
 - Docker Desktop 或 Docker Engine（Supabase 本機服務需要）
 
 實際套件版本以 `package-lock.json` 為準。
@@ -17,7 +17,7 @@
 
 ```bash
 npm ci
-npx playwright install chromium
+npx playwright install chromium webkit
 ```
 
 ## 本機環境變數
@@ -123,6 +123,23 @@ npm run typecheck
 npm run build
 ```
 
+產生不呼叫 OpenAI 的 30 組確定性菜單 fixture：
+
+```bash
+npm run eval:menu:generate
+```
+
+付費菜單評估必須另外明確 opt in；CI 不會執行。20 人本機負載驗證可用：
+
+```bash
+SIMULATED_RTT_MS=100 SIMULATED_PACKET_LOSS=0.01 npm run test:load
+```
+
+負載報告寫入 `artifacts/load-room/report.json`；正式發布仍須以 staging
+報告為準。完整的 Vercel／Supabase 檢查、smoke test、清理證據與 rollback
+步驟見 [`docs/runbooks/deployment.md`](docs/runbooks/deployment.md)，十人手機
+人工驗收見 [`docs/qa/usability-protocol.md`](docs/qa/usability-protocol.md)。
+
 ### 主辦人流程 E2E
 
 建議使用可重入的完整本機 harness：
@@ -137,6 +154,13 @@ npm run test:e2e:host
 
 ```bash
 npm run test:e2e -- tests/e2e/menu-digitization.spec.ts --project=mobile-chrome
+```
+
+跨瀏覽器 production acceptance 會在相同 assertions 下跑 mobile Chrome
+與 mobile Safari/WebKit：
+
+```bash
+npm run test:e2e:host -- tests/e2e/accessibility-and-retention.spec.ts
 ```
 
 ## 反向代理與 Origin 假設

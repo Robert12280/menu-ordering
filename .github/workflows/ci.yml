@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SUPABASE_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run supabase -- start
+      - run: npm run supabase -- db reset --local --yes
+      - run: npm run supabase -- test db
+      - run: npm test
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Run host and collaboration journeys on mobile Chrome
+        run: >-
+          npm run test:e2e:host --
+          tests/e2e/menu-digitization.spec.ts
+          tests/e2e/collaborative-ordering.spec.ts
+          --project=mobile-chrome
+      - name: Run accessibility and retention acceptance in both mobile browsers
+        run: >-
+          npm run test:e2e:host --
+          tests/e2e/accessibility-and-retention.spec.ts
+
+      - name: Generate deterministic menu fixtures
+        run: |
+          npm run eval:menu:generate
+          test "$(find eval/menu/generated -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 30
+
+      - name: Upload Playwright traces from failed E2E
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
