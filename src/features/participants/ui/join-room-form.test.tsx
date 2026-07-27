@@ -88,6 +88,17 @@ describe("JoinRoomForm", () => {
       "這個暱稱已有人使用",
     );
     expect(screen.getByLabelText("暱稱")).toHaveValue("小美");
+    expect(screen.getByLabelText("暱稱")).toHaveAttribute(
+      "aria-describedby",
+      expect.stringContaining("nickname-error"),
+    );
+    expect(screen.getByLabelText("暱稱")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByLabelText("房間代碼")).not.toHaveAttribute(
+      "aria-invalid",
+    );
     expect(push).not.toHaveBeenCalled();
   });
 

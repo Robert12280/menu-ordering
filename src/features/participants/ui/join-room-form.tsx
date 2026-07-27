@@ -27,13 +27,16 @@ const errorMessages: Record<string, string> = {
   join_failed: "加入房間失敗，請稍後再試",
 };
 
+const nicknameErrorCodes = new Set(["invalid_nickname", "nickname_taken"]);
+const credentialErrorCodes = new Set(["room_unavailable", "invalid_credential"]);
+
 export function JoinRoomForm({ credential }: JoinRoomFormProps) {
   const router = useRouter();
   const inFlight = useRef(false);
   const [nickname, setNickname] = useState("");
   const [roomCode, setRoomCode] = useState("");
   const [pending, setPending] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string>();
+  const [errorCode, setErrorCode] = useState<string>();
   const [joined, setJoined] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -41,7 +44,7 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true);
-    setErrorMessage(undefined);
+    setErrorCode(undefined);
     setJoined(false);
 
     try {
@@ -69,24 +72,38 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
           typeof payload?.error?.code === "string"
             ? payload.error.code
             : "join_failed";
-        setErrorMessage(errorMessages[code] ?? errorMessages.join_failed);
+        setErrorCode(code in errorMessages ? code : "join_failed");
         return;
       }
 
       setJoined(true);
       router.push(`/rooms/${payload.roomId}`);
     } catch {
-      setErrorMessage(errorMessages.join_failed);
+      setErrorCode("join_failed");
     } finally {
       inFlight.current = false;
       setPending(false);
     }
   }
 
+  const errorMessage = errorCode ? errorMessages[errorCode] : undefined;
+  const nicknameError =
+    errorCode && nicknameErrorCodes.has(errorCode) ? errorMessage : undefined;
+  const credentialError =
+    credential.kind === "roomCode" &&
+    errorCode &&
+    credentialErrorCodes.has(errorCode)
+      ? errorMessage
+      : undefined;
+  const formError =
+    errorMessage && !nicknameError && !credentialError
+      ? errorMessage
+      : undefined;
+
   return (
     <form className="join-room-form" onSubmit={(event) => void submit(event)}>
       {credential.kind === "roomCode" ? (
-        <Field id="room-code" label="房間代碼" error={errorMessage}>
+        <Field id="room-code" label="房間代碼" error={credentialError}>
           <input
             id="room-code"
             name="roomCode"
@@ -104,7 +121,7 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
         </Field>
       ) : null}
 
-      <Field id="nickname" label="暱稱">
+      <Field id="nickname" label="暱稱" error={nicknameError}>
         <input
           id="nickname"
           name="nickname"
@@ -122,8 +139,8 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
       </Button>
       {pending ? <p role="status">正在加入房間…</p> : null}
       {joined ? <p role="status">加入成功，正在前往房間…</p> : null}
-      {credential.kind === "inviteToken" && errorMessage ? (
-        <InlineNotice tone="danger">{errorMessage}</InlineNotice>
+      {formError ? (
+        <InlineNotice tone="danger">{formError}</InlineNotice>
       ) : null}
     </form>
   );
