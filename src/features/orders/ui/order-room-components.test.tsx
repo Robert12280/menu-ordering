@@ -49,8 +49,25 @@ describe("order room presentation components", () => {
     );
   });
 
-  it("explains unapplied offline changes after a locked replay clears the queue", () => {
+  it("does not claim unapplied changes when a locked room never queued any", () => {
     render(<OrderSyncNotice status="locked" queuedCount={0} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "離線變更無法套用",
+    );
+  });
+
+  it("explains unapplied changes after a locked replay clears the queue", () => {
+    render(
+      <OrderSyncNotice
+        status="locked"
+        queuedCount={0}
+        hadQueuedChanges
+      />,
+    );
 
     expect(screen.getByRole("status")).toHaveTextContent(
       "點餐已結束，房間目前為唯讀，離線變更無法套用",

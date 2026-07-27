@@ -54,13 +54,25 @@ describe("UI primitives", () => {
         value="menu"
         onValueChange={onValueChange}
         items={[
-          { value: "menu", label: "菜單" },
-          { value: "mine", label: "我的餐點" },
+          {
+            value: "menu",
+            label: "菜單",
+            tabId: "order-tab-menu",
+            panelId: "order-panel-menu",
+          },
+          {
+            value: "mine",
+            label: "我的餐點",
+            tabId: "order-tab-mine",
+            panelId: "order-panel-mine",
+          },
         ]}
       />,
     );
-    screen.getByRole("tab", { name: "菜單" }).focus();
-    expect(screen.getByRole("tab", { name: "菜單" })).not.toHaveAttribute("aria-controls");
+    const menuTab = screen.getByRole("tab", { name: "菜單" });
+    menuTab.focus();
+    expect(menuTab).toHaveAttribute("id", "order-tab-menu");
+    expect(menuTab).toHaveAttribute("aria-controls", "order-panel-menu");
     await user.keyboard("{ArrowRight}");
     expect(onValueChange).toHaveBeenCalledWith("mine");
   });

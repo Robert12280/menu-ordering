@@ -251,7 +251,7 @@ rg -n "RoomSnapshot|fetch\\(|useEffect|useState|OrderOutbox|connectRoomChannel" 
 - 既有 host-only lock、atomic lock snapshot、ARIA roving focus、mutation rejection、trusted realtime snapshot、highlight、single-flight reconnect、abort-on-unmount、offline queue 斷言均保留，未刪除或放寬。
 - `OrderLine` 只接收已解析 `itemName` / `optionNames`，不接收 snapshot。
 - lock cancel 是 shared `Dialog` 的 initial focus；danger action 以獨立 wrapper 與間距分隔。
-- 非阻塞維護性注意：Task 1 `Tabs` 公開介面沒有 imperative focus handle；Task 6 透過自身 tablist wrapper 按既定 items 順序聚焦。行為已有 dock 與 remove-focus 測試保護。
+- shared `Tabs` item 契約可提供穩定 `tabId` / `panelId`；Task 6 使用相同 ID 進行 focus 與 tab/tabpanel 程式化關聯。
 
 ## 變更檔案
 
@@ -267,3 +267,98 @@ rg -n "RoomSnapshot|fetch\\(|useEffect|useState|OrderOutbox|connectRoomChannel" 
 - `src/features/rooms/ui/room-notices.tsx`
 - `src/features/rooms/ui/room-notices.test.tsx`
 - `src/app/styles/flows.css`
+
+## Review 修正：locked queue 歷史與 Tabs 關聯
+
+### 修正摘要
+
+- 新增 `hadQueuedChanges`：只在 `outbox.enqueue(input)` 成功返回後設為 `true`；成功 replay 只將 `queuedCount` 清為 `0`，不清除歷史旗標。
+- locked 文案現在區分：
+  - 從未成功 queue：只說明房間已唯讀。
+  - 仍有 queued count：顯示筆數與無法套用。
+  - 曾成功 queue、replay 後 count 已清零：仍說明離線變更無法套用。
+- shared `Tabs` 的 `TabItem` 契約可成對提供 `tabId` / `panelId`，Tab 會輸出穩定 `id` 與 `aria-controls`。
+- `OrderTabs` panel 使用同一組 `panelId` 與 `aria-labelledby`；程式化 focus 也改由穩定 tab ID 定位。
+
+### RED
+
+```bash
+npm test -- src/ui/ui-primitives.test.tsx src/features/orders/ui/order-room-components.test.tsx src/features/orders/ui/order-tabs.test.tsx
+```
+
+輸出：
+
+```text
+Test Files  3 failed (3)
+Tests       4 failed | 27 passed (31)
+EXIT_CODE=1
+```
+
+預期失敗：
+
+- shared Tabs 尚未輸出 tab `id` / `aria-controls`。
+- OrderTabs panel 尚未以 `aria-labelledby` 關聯 active tab。
+- 從未 queue 的 locked room 錯誤宣稱有離線變更未套用。
+- enqueue storage failure 後 locked 仍錯誤宣稱有離線變更未套用。
+
+### GREEN
+
+```bash
+npm test -- src/ui/ui-primitives.test.tsx src/features/orders/ui/order-room-components.test.tsx src/features/orders/ui/order-tabs.test.tsx
+```
+
+輸出：
+
+```text
+Test Files  3 passed (3)
+Tests       31 passed (31)
+Duration    1.36s
+EXIT_CODE=0
+```
+
+### Review 修正 focused regression
+
+```bash
+npm test -- src/ui/ui-primitives.test.tsx src/features/orders/ui/order-room-components.test.tsx src/features/orders/ui/order-tabs.test.tsx src/features/rooms/ui/room-notices.test.tsx src/features/realtime/browser/order-outbox.test.ts src/features/realtime/browser/room-channel.test.ts
+```
+
+輸出：
+
+```text
+Test Files  6 passed (6)
+Tests       55 passed (55)
+Duration    1.45s
+EXIT_CODE=0
+```
+
+### Review 修正 typecheck / lint
+
+```bash
+npm run typecheck
+npm run lint
+```
+
+輸出：
+
+```text
+tsc --noEmit
+EXIT_CODE=0
+
+eslint .
+EXIT_CODE=0
+```
+
+### Review 修正 full suite
+
+```bash
+npm test
+```
+
+輸出：
+
+```text
+Test Files  73 passed (73)
+Tests       561 passed (561)
+Duration    7.76s
+EXIT_CODE=0
+```

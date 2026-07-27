@@ -209,6 +209,12 @@ describe("OrderTabs", () => {
     const menuTab = screen.getByRole("tab", { name: "菜單" });
     const everyoneTab = screen.getByRole("tab", { name: "大家點了" });
     const mineTab = screen.getByRole("tab", { name: "我的餐點" });
+    expect(menuTab).toHaveAttribute("id", "order-tab-menu");
+    expect(menuTab).toHaveAttribute("aria-controls", "order-panel-menu");
+    expect(screen.getByRole("tabpanel", { name: "菜單" }))
+      .toHaveAttribute("id", "order-panel-menu");
+    expect(screen.getByRole("tabpanel", { name: "菜單" }))
+      .toHaveAttribute("aria-labelledby", "order-tab-menu");
     expect(menuTab).toHaveAttribute("tabindex", "0");
     expect(everyoneTab).toHaveAttribute("tabindex", "-1");
     expect(mineTab).toHaveAttribute("tabindex", "-1");
@@ -219,6 +225,8 @@ describe("OrderTabs", () => {
     expect(everyoneTab).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{End}");
     expect(mineTab).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "我的餐點" }))
+      .toHaveAttribute("aria-labelledby", "order-tab-mine");
     await user.keyboard("{Home}");
     expect(menuTab).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
@@ -495,6 +503,11 @@ describe("OrderTabs", () => {
       await realtimeMocks.options?.replay(snapshot());
     });
     expect(screen.getByRole("status")).not.toHaveTextContent("1 筆變更");
+
+    await act(async () => realtimeMocks.options?.onStatus("locked"));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀，離線變更無法套用",
+    );
   });
 
   it("does not count a change when persisting it to the outbox fails", async () => {
@@ -526,6 +539,11 @@ describe("OrderTabs", () => {
 
     expect(await screen.findByRole("alert")).toBeVisible();
     expect(screen.queryByText(/1 筆變更/)).not.toBeInTheDocument();
+
+    await act(async () => realtimeMocks.options?.onStatus("locked"));
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "離線變更無法套用",
+    );
   });
 
   it("explains that locked rooms are read-only and queued changes were not applied", async () => {

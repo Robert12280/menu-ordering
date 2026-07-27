@@ -2,10 +2,17 @@
 
 import { useRef, type KeyboardEvent } from "react";
 
-export interface TabItem<T extends string> {
+interface TabItemBase<T extends string> {
   value: T;
   label: string;
 }
+
+type TabPanelRelationship =
+  | { tabId: string; panelId: string }
+  | { tabId?: never; panelId?: never };
+
+export type TabItem<T extends string> =
+  TabItemBase<T> & TabPanelRelationship;
 
 export interface TabsProps<T extends string> {
   label: string;
@@ -42,6 +49,8 @@ export function Tabs<T extends string>({ label, value, items, onValueChange }: T
             ref={(element) => { refs.current[item.value] = element; }}
             type="button"
             role="tab"
+            id={item.tabId}
+            aria-controls={item.panelId}
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             className="tab"

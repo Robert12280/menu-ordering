@@ -20,7 +20,7 @@ import {
 } from "@/features/realtime/browser/room-channel";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { RoomNotices } from "@/features/rooms/ui/room-notices";
-import { Tabs } from "@/ui/tabs";
+import { Tabs, type TabItem } from "@/ui/tabs";
 import { ItemCustomizer } from "./item-customizer";
 import { LockOrderDialog } from "./lock-order-dialog";
 import { MemberStrip } from "./member-strip";
@@ -54,11 +54,26 @@ interface CustomizerTarget {
   origin: HTMLElement | null;
 }
 
-const tabs: { value: TabId; label: string }[] = [
-  { value: "menu", label: "菜單" },
-  { value: "everyone", label: "大家點了" },
-  { value: "mine", label: "我的餐點" },
-];
+const tabs = [
+  {
+    value: "menu",
+    label: "菜單",
+    tabId: "order-tab-menu",
+    panelId: "order-panel-menu",
+  },
+  {
+    value: "everyone",
+    label: "大家點了",
+    tabId: "order-tab-everyone",
+    panelId: "order-panel-everyone",
+  },
+  {
+    value: "mine",
+    label: "我的餐點",
+    tabId: "order-tab-mine",
+    panelId: "order-panel-mine",
+  },
+] as const satisfies readonly TabItem<TabId>[];
 
 function mutationId() {
   return crypto.randomUUID();
@@ -88,13 +103,13 @@ export function OrderTabs({
   const [lockOrigin, setLockOrigin] = useState<HTMLButtonElement | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const [queuedCount, setQueuedCount] = useState(0);
+  const [hadQueuedChanges, setHadQueuedChanges] = useState(false);
   const [syncStatus, setSyncStatus] = useState<RoomSyncStatus | null>(
     enableRealtime ? "syncing" : null,
   );
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const snapshotRef = useRef(snapshot);
   const outboxRef = useRef<OrderOutbox | null>(null);
-  const tabListRef = useRef<HTMLDivElement>(null);
   const focusTabAfterCustomizerClose = useRef(false);
 
   useEffect(() => {
@@ -303,6 +318,7 @@ export function OrderTabs({
       ) {
         outboxRef.current.enqueue(input);
         setQueuedCount((count) => count + 1);
+        setHadQueuedChanges(true);
         setSyncStatus("offline");
         setCustomizer(null);
         return;
@@ -347,11 +363,8 @@ export function OrderTabs({
   function selectTab(tab: TabId, focus = false) {
     setSelectedTab(tab);
     if (!focus) return;
-    const index = tabs.findIndex((candidate) => candidate.value === tab);
-    tabListRef.current
-      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-      .item(index)
-      .focus();
+    const next = tabs.find((candidate) => candidate.value === tab);
+    document.getElementById(next?.tabId ?? "")?.focus();
   }
 
   function renderLine(line: OrderLineView, editable: boolean) {
@@ -391,6 +404,8 @@ export function OrderTabs({
 
   if (finalSnapshot) return <OrderSummary snapshot={finalSnapshot} />;
 
+  const activeTab = tabs.find((tab) => tab.value === selectedTab) ?? tabs[0];
+
   return (
     <div className="ordering-room">
       <OrderRoomHeader
@@ -423,9 +438,10 @@ export function OrderTabs({
           snapshot.status === "locked" ? "locked" : syncStatus
         }
         queuedCount={queuedCount}
+        hadQueuedChanges={hadQueuedChanges}
       />
 
-      <div ref={tabListRef} className="order-room-tabs">
+      <div className="order-room-tabs">
         <Tabs
           label="點餐檢視"
           value={selectedTab}
@@ -437,9 +453,9 @@ export function OrderTabs({
       {error ? <p role="alert" className="mutation-error">{error}</p> : null}
 
       <section
-        id={`panel-${selectedTab}`}
+        id={activeTab.panelId}
         role="tabpanel"
-        aria-label={tabs.find((tab) => tab.value === selectedTab)?.label}
+        aria-labelledby={activeTab.tabId}
         className="order-tab-panel"
       >
         {selectedTab === "menu" ? (
