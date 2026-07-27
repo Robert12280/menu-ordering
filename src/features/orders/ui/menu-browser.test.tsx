@@ -48,5 +48,18 @@ describe("MenuBrowser", () => {
     expect(card).toHaveTextContent("固定甜度");
     expect(card).toHaveTextContent("起 NT$70");
     expect(card).toHaveTextContent("全桌已點 3 份");
+
+    const descriptionIds = card.getAttribute("aria-describedby")?.split(" ") ?? [];
+    expect(descriptionIds).toEqual([
+      `menu-item-description-${category.items[0].id}`,
+      `menu-item-price-${category.items[0].id}`,
+      `menu-item-count-${category.items[0].id}`,
+    ]);
+    const descriptions = descriptionIds.map((id) => document.getElementById(id));
+    expect(descriptions).toHaveLength(3);
+    for (const description of descriptions) expect(description).toBeVisible();
+    expect(descriptions[0]).toHaveTextContent("固定甜度");
+    expect(descriptions[1]).toHaveTextContent("起 NT$70");
+    expect(descriptions[2]).toHaveTextContent("全桌已點 3 份");
   });
 });

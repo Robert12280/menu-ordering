@@ -59,20 +59,29 @@ export function MenuBrowser({
                   const roomQuantity = orderLines
                     .filter((line) => line.itemId === item.id)
                     .reduce((total, line) => total + line.quantity, 0);
+                  const descriptionId = `menu-item-description-${item.id}`;
+                  const priceId = `menu-item-price-${item.id}`;
+                  const countId = `menu-item-count-${item.id}`;
+                  const describedBy = [
+                    item.description ? descriptionId : null,
+                    priceId,
+                    countId,
+                  ].filter(Boolean).join(" ");
                   return (
                     <button
                       key={item.id}
                       type="button"
                       className="menu-item-card"
                       aria-label={`自訂 ${item.name}`}
+                      aria-describedby={describedBy}
                       disabled={disabled}
                       onClick={(event) => selectItem(event, item)}
                     >
                       <span className="menu-item-title">{item.name}</span>
-                      {item.description ? <span className="menu-item-description">{item.description}</span> : null}
+                      {item.description ? <span id={descriptionId} className="menu-item-description">{item.description}</span> : null}
                       <span className="menu-item-meta">
-                        <strong>起 NT${startingPrice(item).toLocaleString("zh-TW")}</strong>
-                        <span className="menu-item-count" aria-label={roomQuantity > 0 ? `全桌已點 ${roomQuantity} 份` : "全桌尚未點餐"}>
+                        <strong id={priceId}>起 NT${startingPrice(item).toLocaleString("zh-TW")}</strong>
+                        <span id={countId} className="menu-item-count" aria-label={roomQuantity > 0 ? `全桌已點 ${roomQuantity} 份` : "全桌尚未點餐"}>
                           <span aria-hidden="true">◉</span>
                           {roomQuantity > 0 ? `全桌已點 ${roomQuantity} 份` : "全桌尚未點餐"}
                         </span>

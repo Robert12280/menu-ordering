@@ -77,3 +77,47 @@ Tests  548 passed (548)
 - `src/features/orders/ui/item-customizer.test.tsx`
 - `src/features/orders/ui/order-tabs.test.tsx`
 - `src/app/styles/flows.css`
+
+## Fix round 1：菜單卡可及描述
+
+### RED
+
+先在 `menu-browser.test.tsx` 增加斷言，要求卡片維持 `自訂 珍珠奶茶` 可及名稱，並以 item ID 衍生的 `aria-describedby` 連結到可見的描述、價格與全桌數量節點。
+
+```bash
+npm test -- src/features/orders/ui/menu-browser.test.tsx
+```
+
+結果（exit 1）：
+
+```text
+Test Files  1 failed (1)
+Tests  1 failed (1)
+
+Expected ["menu-item-description-20000000-0000-4000-8000-000000000002"]
+Received []
+```
+
+### GREEN
+
+新增穩定的 `menu-item-description-<item.id>`、`menu-item-price-<item.id>` 與 `menu-item-count-<item.id>`。描述只會在品項確實具備描述時加入 `aria-describedby`；價格與全桌數量一律加入。
+
+```bash
+npm test -- src/features/orders/ui/menu-browser.test.tsx src/features/orders/ui/order-tabs.test.tsx
+npm run typecheck
+npm run lint
+git diff --check
+```
+
+結果（皆 exit 0）：
+
+```text
+Test Files  2 passed (2)
+Tests  13 passed (13)
+
+> tsc --noEmit
+
+> eslint .
+```
+
+`git diff --check` 沒有輸出。
