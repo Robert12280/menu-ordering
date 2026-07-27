@@ -62,7 +62,7 @@ describe("RecognitionResume", () => {
     render(<RecognitionResume initialProgress={activeProgress} />);
 
     const item = screen.getByTestId("recognition-page-1");
-    expect(item).toHaveTextContent("處理中");
+    expect(item).toHaveTextContent("辨識中");
     expect(item).toHaveTextContent("嘗試 1 次");
     expect(item).not.toHaveAttribute("data-path");
   });
@@ -81,7 +81,7 @@ describe("RecognitionResume", () => {
     render(<RecognitionResume initialProgress={activeProgress} />);
     await act(() => vi.advanceTimersByTimeAsync(500));
 
-    expect(screen.getByRole("link", { name: "檢查辨識結果" }))
+    expect(screen.getByRole("link", { name: "開始校對菜單" }))
       .toHaveAttribute("href", `/rooms/${ROOM_ID}/review`);
 
     await act(() => vi.advanceTimersByTimeAsync(5_000));
@@ -102,7 +102,7 @@ describe("RecognitionResume", () => {
       "進度暫時無法更新，將自動重試。",
     );
     expect(screen.getByTestId("recognition-page-1")).toHaveTextContent(
-      "處理中",
+      "辨識中",
     );
 
     await act(() => vi.advanceTimersByTimeAsync(999));
@@ -232,7 +232,7 @@ describe("RecognitionResume", () => {
       "進度暫時無法更新，將自動重試。",
     );
     expect(screen.getByTestId("recognition-page-1")).toHaveTextContent(
-      "處理中",
+      "辨識中",
     );
     expect(
       screen.queryByRole("link", { name: "檢查辨識結果" }),
@@ -255,7 +255,7 @@ describe("RecognitionResume", () => {
       "進度暫時無法更新，將自動重試。",
     );
     expect(screen.getByTestId("recognition-page-1")).toHaveTextContent(
-      "處理中",
+      "辨識中",
     );
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -279,7 +279,7 @@ describe("RecognitionResume", () => {
       "進度暫時無法更新，將自動重試。",
     );
     expect(screen.getByTestId("recognition-page-1")).toHaveTextContent(
-      "處理中",
+      "辨識中",
     );
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -321,7 +321,7 @@ describe("RecognitionResume", () => {
     });
 
     expect(replace).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "檢查辨識結果" }))
+    expect(screen.getByRole("link", { name: "開始校對菜單" }))
       .toHaveAttribute("href", `/rooms/${ROOM_ID}/review`);
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(fetchMock).toHaveBeenCalledTimes(2);

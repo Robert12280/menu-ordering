@@ -307,10 +307,10 @@ describe("MenuUploadForm", () => {
     );
 
     const page = await screen.findByTestId("recognition-page-1");
-    expect(page).toHaveTextContent("queued");
-    expect(await within(page).findByText("completed")).toBeVisible();
+    expect(page).toHaveTextContent("第 1 頁等待辨識");
+    expect(await within(page).findByText("第 1 頁已完成")).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "檢查辨識結果" }),
+      screen.getByRole("link", { name: "開始校對菜單" }),
     ).toHaveAttribute("href", "/rooms/room-id/review");
   });
 
@@ -375,7 +375,7 @@ describe("MenuUploadForm", () => {
     );
 
     const page = await screen.findByTestId("recognition-page-1");
-    expect(await within(page).findByText("failed")).toBeVisible();
+    expect(await within(page).findByText("第 1 頁辨識失敗，可重新上傳")).toBeVisible();
     expect(page).toHaveAttribute("data-status", "failed");
     expect(page).toHaveAttribute("data-attempt-count", "3");
     expect(page).not.toHaveAttribute("data-code");

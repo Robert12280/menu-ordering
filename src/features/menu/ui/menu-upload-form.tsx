@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -9,18 +8,19 @@ import {
   useSyncExternalStore,
 } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { Button } from "@/ui/button";
 import { normalizeImage } from "../browser/normalize-image";
 import {
   ImagePolicyError,
   MAX_IMAGES_PER_ROOM,
   validateSourceImage,
 } from "../domain/image-policy";
-
-interface SelectedImage {
-  id: string;
-  file: File;
-  previewUrl: string;
-}
+import { MenuImageList, type SelectedMenuImageView } from "./menu-image-list";
+import {
+  RecognitionProgressList,
+  type RecognitionPageView,
+  type RecognitionStatus,
+} from "./recognition-progress-list";
 
 interface RoomResponse {
   roomId: string;
@@ -38,8 +38,6 @@ export interface UploadedMenuImage {
   status: "queued";
 }
 
-type RecognitionStatus = "queued" | "processing" | "completed" | "failed";
-
 interface RecognitionProgressResponse {
   pages: Array<{
     imageId: string;
@@ -51,13 +49,6 @@ interface RecognitionProgressResponse {
   allTerminal: boolean;
   reviewReady: boolean;
 }
-
-type UploadedPageState = Omit<UploadedMenuImage, "status"> & {
-  attempts: number;
-  fileName: string;
-  status: RecognitionStatus;
-  history: RecognitionStatus[];
-};
 
 async function readSuccessfulJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
@@ -100,12 +91,12 @@ export function MenuUploadForm() {
     hydratedClientSnapshot,
     hydratedServerSnapshot,
   );
-  const [images, setImages] = useState<SelectedImage[]>([]);
+  const [images, setImages] = useState<SelectedMenuImageView[]>([]);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [isUploading, setIsUploading] = useState(false);
   const [uploadedCount, setUploadedCount] = useState(0);
   const [roomId, setRoomId] = useState<string>();
-  const [uploadedPages, setUploadedPages] = useState<UploadedPageState[]>([]);
+  const [uploadedPages, setUploadedPages] = useState<RecognitionPageView[]>([]);
   const [reviewReady, setReviewReady] = useState(false);
   const imagesRef = useRef(images);
   const roomIdRef = useRef<string | undefined>(undefined);
@@ -133,7 +124,7 @@ export function MenuUploadForm() {
   function selectFiles(files: FileList | null) {
     if (!files) return;
 
-    const accepted: SelectedImage[] = [];
+    const accepted: SelectedMenuImageView[] = [];
     let nextError: string | undefined;
 
     for (const file of Array.from(files)) {
@@ -380,74 +371,28 @@ export function MenuUploadForm() {
 
       {errorMessage ? <p role="alert">{errorMessage}</p> : null}
 
-      <ol className="menu-upload-previews">
-        {images.map((image, index) => (
-          <li key={image.id}>
-            {/* A local object URL is safe for a user-selected preview. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image.previewUrl} alt={`${image.file.name} 預覽`} />
-            <span>{image.file.name}</span>
-            <button
-              type="button"
-              aria-label={`將 ${image.file.name} 往前移`}
-              disabled={isUploading || index === 0}
-              onClick={() => move(index, -1)}
-            >
-              往前
-            </button>
-            <button
-              type="button"
-              aria-label={`將 ${image.file.name} 往後移`}
-              disabled={isUploading || index === images.length - 1}
-              onClick={() => move(index, 1)}
-            >
-              往後
-            </button>
-            <button
-              type="button"
-              aria-label={`移除 ${image.file.name}`}
-              disabled={isUploading}
-              onClick={() => remove(image.id)}
-            >
-              移除
-            </button>
-          </li>
-        ))}
-      </ol>
+      <MenuImageList
+        images={images}
+        disabled={isUploading}
+        onMove={move}
+        onRemove={remove}
+      />
 
-      <button type="submit" disabled={images.length === 0 || isUploading}>
-        {isUploading ? "正在處理圖片…" : "建立房間並上傳"}
-      </button>
+      <Button type="submit" pending={isUploading} disabled={images.length === 0}>
+        建立房間並上傳
+      </Button>
 
       {uploadedCount > 0 ? (
         <p role="status">{uploadedCount} 張圖片已排入辨識</p>
       ) : null}
 
-      {uploadedPages.length > 0 ? (
-        <section role="region" aria-label="菜單辨識進度">
-          <ol>
-            {[...uploadedPages]
-              .sort((left, right) => left.position - right.position)
-              .map((page) => (
-                <li
-                  key={page.imageId}
-                  data-testid={`recognition-page-${page.position + 1}`}
-                  data-status={page.status}
-                  data-attempt-count={page.attempts}
-                >
-                  <span>{`第 ${page.position + 1} 頁：${page.fileName}`}</span>
-                  <span aria-label={`第 ${page.position + 1} 頁目前狀態`}>
-                    {page.status}
-                  </span>
-                  <small>{`歷程：${page.history.join(" → ")}`}</small>
-                </li>
-              ))}
-          </ol>
-          {reviewReady && roomId ? (
-            <Link href={`/rooms/${roomId}/review`}>檢查辨識結果</Link>
-          ) : null}
-        </section>
-      ) : null}
+      <RecognitionProgressList
+        pages={uploadedPages}
+        uploadedCount={uploadedCount}
+        totalCount={images.length}
+        reviewReady={reviewReady}
+        reviewHref={roomId ? `/rooms/${roomId}/review` : undefined}
+      />
     </form>
   );
 }

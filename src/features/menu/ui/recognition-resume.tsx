@@ -5,15 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type {
   HostRecognitionProgress,
-  HostRecognitionStatus,
 } from "../server/recognition-progress";
-
-const STATUS_LABELS: Record<HostRecognitionStatus, string> = {
-  queued: "等待中",
-  processing: "處理中",
-  completed: "已完成",
-  failed: "失敗",
-};
+import {
+  recognitionStatusCopy,
+  RecognitionProgressList,
+} from "./recognition-progress-list";
 
 const ROOM_STATUSES = new Set([
   "draft",
@@ -56,7 +52,7 @@ function isProgress(
       Number.isInteger(page.position) &&
       (page.position as number) >= 0 &&
       typeof page.status === "string" &&
-      Object.hasOwn(STATUS_LABELS, page.status) &&
+      Object.hasOwn(recognitionStatusCopy, page.status) &&
       Number.isInteger(page.attempts) &&
       (page.attempts as number) >= 0,
   );
@@ -175,28 +171,18 @@ export function RecognitionResume({
       {updateFailed ? (
         <p role="alert">進度暫時無法更新，將自動重試。</p>
       ) : null}
-      <ol>
-        {progress.pages.map((page) => (
-          <li
-            key={page.imageId}
-            data-testid={`recognition-page-${page.position + 1}`}
-            data-status={page.status}
-            data-attempt-count={page.attempts}
-          >
-            <strong>第 {page.position + 1} 頁</strong>
-            <span>{STATUS_LABELS[page.status]}</span>
-            <span>嘗試 {page.attempts} 次</span>
-          </li>
-        ))}
-      </ol>
-      {progress.roomStatus === "reviewing" && progress.reviewReady ? (
-        <Link
-          className="primary-action"
-          href={`/rooms/${progress.roomId}/review`}
-        >
-          檢查辨識結果
-        </Link>
-      ) : null}
+      <p>辨識會在您等待期間持續進行。</p>
+      <RecognitionProgressList
+        pages={progress.pages.map((page) => ({
+          ...page,
+          fileName: `第 ${page.position + 1} 頁`,
+          history: [page.status],
+        }))}
+        uploadedCount={progress.pages.length}
+        totalCount={progress.pages.length}
+        reviewReady={progress.roomStatus === "reviewing" && progress.reviewReady}
+        reviewHref={`/rooms/${progress.roomId}/review`}
+      />
     </section>
   );
 }
