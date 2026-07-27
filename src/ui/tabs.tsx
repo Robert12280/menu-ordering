@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 
 export interface TabItem<T extends string> {
   value: T;
@@ -15,7 +15,6 @@ export interface TabsProps<T extends string> {
 }
 
 export function Tabs<T extends string>({ label, value, items, onValueChange }: TabsProps<T>) {
-  const id = useId();
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   function move(event: KeyboardEvent<HTMLButtonElement>, current: T) {
@@ -37,16 +36,13 @@ export function Tabs<T extends string>({ label, value, items, onValueChange }: T
     <div className="tabs" role="tablist" aria-label={label}>
       {items.map((item) => {
         const selected = item.value === value;
-        const tabId = `${id}-${item.value}-tab`;
         return (
           <button
             key={item.value}
             ref={(element) => { refs.current[item.value] = element; }}
-            id={tabId}
             type="button"
             role="tab"
             aria-selected={selected}
-            aria-controls={`${id}-${item.value}-panel`}
             tabIndex={selected ? 0 : -1}
             className="tab"
             onClick={() => onValueChange(item.value)}

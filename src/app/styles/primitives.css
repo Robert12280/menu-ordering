@@ -10,7 +10,6 @@
   line-height: 1.25;
   text-decoration: none;
   cursor: pointer;
-  transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast);
 }
 
 .button:disabled {
@@ -35,8 +34,19 @@
 }
 
 .button-danger {
-  color: #ffffff;
+  color: var(--color-on-danger);
   background: var(--color-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .field {

@@ -8,6 +8,7 @@
   --color-on-primary: #ffffff;
   --color-success: #047857;
   --color-danger: #b91c1c;
+  --color-on-danger: #ffffff;
   --color-border: #e7ded2;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -35,6 +36,7 @@
     --color-on-primary: #431407;
     --color-success: #6ee7b7;
     --color-danger: #fca5a5;
+    --color-on-danger: #431407;
     --color-border: #57534e;
   }
 }

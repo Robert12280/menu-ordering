@@ -4,7 +4,6 @@
 
 /* Legacy feature styles remain here until their owning product flows migrate. */
 :root {
-  color-scheme: light;
   font-family: system-ui, sans-serif;
   color: #1f2933;
   background: #f7f4ed;

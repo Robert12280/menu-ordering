@@ -60,6 +60,7 @@ describe("UI primitives", () => {
       />,
     );
     screen.getByRole("tab", { name: "菜單" }).focus();
+    expect(screen.getByRole("tab", { name: "菜單" })).not.toHaveAttribute("aria-controls");
     await user.keyboard("{ArrowRight}");
     expect(onValueChange).toHaveBeenCalledWith("mine");
   });
