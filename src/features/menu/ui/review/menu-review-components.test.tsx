@@ -41,6 +41,7 @@ it("shows the share methods only after publication", () => {
       inviteUrl="https://example.test/join/token"
       qrCodeDataUrl="data:image/png;base64,abc"
       pending={false}
+      draftValid
       onSave={vi.fn()}
       onPublish={vi.fn()}
       onCopyInvite={vi.fn()}
@@ -69,6 +70,8 @@ it("emits the updated category without replacing its stable id", () => {
       }}
       categoryIndex={1}
       disabled={false}
+      canMoveUp
+      canMoveDown
       onChange={onChange}
       onMove={vi.fn()}
       onRemove={vi.fn()}
@@ -100,6 +103,8 @@ it("emits the updated item as one typed node", () => {
       categoryIndex={0}
       itemIndex={0}
       disabled={false}
+      canMoveUp={false}
+      canMoveDown
       onChange={onChange}
       onMove={vi.fn()}
       onRemove={vi.fn()}
@@ -119,4 +124,95 @@ it("emits the updated item as one typed node", () => {
     basePriceTwd: 200,
     optionGroups: [],
   });
+});
+
+it("disables category movement at the first and last boundaries", () => {
+  const callbacks = {
+    onChange: vi.fn(),
+    onMove: vi.fn(),
+    onRemove: vi.fn(),
+  };
+  render(
+    <>
+      <MenuCategoryEditor
+        category={{ id: "first", name: "主餐", items: [] }}
+        categoryIndex={0}
+        disabled={false}
+        canMoveUp={false}
+        canMoveDown
+        {...callbacks}
+      />
+      <MenuCategoryEditor
+        category={{ id: "last", name: "飲品", items: [] }}
+        categoryIndex={1}
+        disabled={false}
+        canMoveUp
+        canMoveDown={false}
+        {...callbacks}
+      />
+    </>,
+  );
+
+  expect(
+    screen.getByRole("button", { name: "將分類 主餐往上移" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "將分類 主餐往下移" }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "將分類 飲品往上移" }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "將分類 飲品往下移" }),
+  ).toBeDisabled();
+});
+
+it("disables item movement at the first and last boundaries", () => {
+  const callbacks = {
+    onChange: vi.fn(),
+    onMove: vi.fn(),
+    onRemove: vi.fn(),
+    onAddGroup: vi.fn(),
+    onAddOption: vi.fn(),
+  };
+  const item = {
+    description: null,
+    basePriceTwd: 100,
+    optionGroups: [],
+  };
+  render(
+    <>
+      <MenuItemEditor
+        item={{ ...item, id: "first", name: "牛肉麵" }}
+        categoryIndex={0}
+        itemIndex={0}
+        disabled={false}
+        canMoveUp={false}
+        canMoveDown
+        {...callbacks}
+      />
+      <MenuItemEditor
+        item={{ ...item, id: "last", name: "水餃" }}
+        categoryIndex={0}
+        itemIndex={1}
+        disabled={false}
+        canMoveUp
+        canMoveDown={false}
+        {...callbacks}
+      />
+    </>,
+  );
+
+  expect(
+    screen.getByRole("button", { name: "將品項 牛肉麵往上移" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "將品項 牛肉麵往下移" }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "將品項 水餃往上移" }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "將品項 水餃往下移" }),
+  ).toBeDisabled();
 });

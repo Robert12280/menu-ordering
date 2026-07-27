@@ -15,6 +15,7 @@ export interface MenuPublishPanelProps {
   inviteUrl?: string;
   qrCodeDataUrl?: string;
   pending: boolean;
+  draftValid: boolean;
   error?: string;
   onSave: () => void;
   onPublish: () => void;
@@ -37,6 +38,7 @@ export function MenuPublishPanel({
   inviteUrl,
   qrCodeDataUrl,
   pending,
+  draftValid,
   error,
   onSave,
   onPublish,
@@ -62,7 +64,7 @@ export function MenuPublishPanel({
         <Button
           variant={publishIsPrimary ? "secondary" : "primary"}
           pending={phase === "saving"}
-          disabled={pending}
+          disabled={pending || (published && !draftValid)}
           onClick={onSave}
         >
           {published ? "套用菜單修正" : "儲存草稿"}
@@ -70,7 +72,7 @@ export function MenuPublishPanel({
         <Button
           variant={publishIsPrimary ? "primary" : "secondary"}
           pending={phase === "publishing"}
-          disabled={pending || phase === "editing" || published}
+          disabled={pending || !draftValid || published}
           onClick={onPublish}
         >
           發布菜單

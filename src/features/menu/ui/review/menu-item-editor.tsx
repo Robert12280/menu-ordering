@@ -11,6 +11,8 @@ export interface MenuItemEditorProps {
   categoryIndex: number;
   itemIndex: number;
   disabled: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   onChange: (
     categoryIndex: number,
     itemIndex: number,
@@ -43,6 +45,8 @@ export function MenuItemEditor({
   categoryIndex,
   itemIndex,
   disabled,
+  canMoveUp,
+  canMoveDown,
   onChange,
   onMove,
   onRemove,
@@ -141,7 +145,7 @@ export function MenuItemEditor({
         <Button
           variant="text"
           aria-label={`將品項 ${itemLabel}往上移`}
-          disabled={disabled || itemIndex === 0}
+          disabled={disabled || !canMoveUp}
           onClick={() => onMove(categoryIndex, itemIndex, -1)}
         >
           往上
@@ -149,7 +153,7 @@ export function MenuItemEditor({
         <Button
           variant="text"
           aria-label={`將品項 ${itemLabel}往下移`}
-          disabled={disabled}
+          disabled={disabled || !canMoveDown}
           onClick={() => onMove(categoryIndex, itemIndex, 1)}
         >
           往下

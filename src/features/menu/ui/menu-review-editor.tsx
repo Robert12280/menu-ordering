@@ -537,6 +537,10 @@ export function MenuReviewEditor({
                       category={category}
                       categoryIndex={categoryIndex}
                       disabled={busy}
+                      canMoveUp={categoryIndex > 0}
+                      canMoveDown={
+                        categoryIndex < draft.categories.length - 1
+                      }
                       onChange={(index, nextCategory) =>
                         updateCategory(index, () => nextCategory)
                       }
@@ -563,6 +567,10 @@ export function MenuReviewEditor({
                             categoryIndex={categoryIndex}
                             itemIndex={itemIndex}
                             disabled={busy}
+                            canMoveUp={itemIndex > 0}
+                            canMoveDown={
+                              itemIndex < category.items.length - 1
+                            }
                             onChange={(nextCategoryIndex, nextItemIndex, nextItem) =>
                               updateItem(
                                 nextCategoryIndex,
@@ -741,6 +749,7 @@ export function MenuReviewEditor({
                   invitePreparationPending ||
                   (isPublished && !tokenRecoveryComplete)
                 }
+                draftValid={issues.length === 0}
                 error={errorMessage}
                 onSave={() =>
                   void (isPublished

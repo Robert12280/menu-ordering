@@ -391,6 +391,28 @@ describe("MenuReviewEditor", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已發布");
   });
 
+  it("disables published correction until the draft is valid again", async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.setItem(
+      `room:${ROOM_ID}:invite-token`,
+      "0123456789abcdef0123456789abcdef",
+    );
+    renderEditor(initialDraft(), vi.fn(), true);
+
+    await screen.findByRole("img", { name: "房間邀請 QR Code" });
+    const correction = screen.getByRole("button", {
+      name: "套用菜單修正",
+    });
+    const name = screen.getByLabelText("品項 1 名稱");
+    expect(correction).toBeEnabled();
+
+    await user.clear(name);
+    expect(correction).toBeDisabled();
+
+    await user.type(name, "紅燒牛肉麵");
+    expect(correction).toBeEnabled();
+  });
+
   it("shows a fresh cancellation preview and retries with the exact affected lines", async () => {
     const user = userEvent.setup();
     window.sessionStorage.setItem(

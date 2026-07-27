@@ -7,6 +7,8 @@ export interface MenuCategoryEditorProps {
   category: MenuDraftCategory;
   categoryIndex: number;
   disabled: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   onChange: (
     categoryIndex: number,
     category: MenuDraftCategory,
@@ -19,6 +21,8 @@ export function MenuCategoryEditor({
   category,
   categoryIndex,
   disabled,
+  canMoveUp,
+  canMoveDown,
   onChange,
   onMove,
   onRemove,
@@ -51,7 +55,7 @@ export function MenuCategoryEditor({
         <Button
           variant="text"
           aria-label={`將分類 ${categoryLabel}往上移`}
-          disabled={disabled || categoryIndex === 0}
+          disabled={disabled || !canMoveUp}
           onClick={() => onMove(categoryIndex, -1)}
         >
           往上
@@ -59,7 +63,7 @@ export function MenuCategoryEditor({
         <Button
           variant="text"
           aria-label={`將分類 ${categoryLabel}往下移`}
-          disabled={disabled}
+          disabled={disabled || !canMoveDown}
           onClick={() => onMove(categoryIndex, 1)}
         >
           往下
