@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { canonicalizeOptions } from "@/features/orders/domain/order";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { EmptyState } from "@/ui/empty-state";
@@ -117,9 +117,16 @@ export function buildOrderSummary(snapshot: RoomSnapshot): OrderSummaryView {
   return { byItem, byParticipant, grandTotalTwd };
 }
 
-export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
+export function OrderSummary({
+  snapshot,
+  focusOnMount = false,
+}: {
+  snapshot: RoomSnapshot;
+  focusOnMount?: boolean;
+}) {
   type SummaryTab = "item" | "participant";
   const [selectedTab, setSelectedTab] = useState<SummaryTab>("item");
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const summary = buildOrderSummary(snapshot);
   const isEmpty = summary.byItem.length === 0;
   const tabs = [
@@ -127,12 +134,32 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
     { value: "participant", label: "依參與者", tabId: "summary-tab-participant", panelId: "summary-panel-participant" },
   ] as const;
 
+  useEffect(() => {
+    if (focusOnMount) headingRef.current?.focus();
+  }, [focusOnMount]);
+
   return (
     <section className="order-summary" aria-labelledby="order-summary-title">
+      {focusOnMount ? (
+        <p
+          className="visually-hidden"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          點餐已完成，已切換到點餐結算
+        </p>
+      ) : null}
       <header className="order-summary-header">
         <div>
           <p className="eyebrow">點餐已結束</p>
-          <h1 id="order-summary-title">點餐結算</h1>
+          <h1
+            id="order-summary-title"
+            ref={headingRef}
+            tabIndex={focusOnMount ? -1 : undefined}
+          >
+            點餐結算
+          </h1>
         </div>
         <strong className="summary-grand-total tabular-nums">總計 {formatTwd(summary.grandTotalTwd)}</strong>
       </header>

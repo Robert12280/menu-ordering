@@ -78,6 +78,19 @@ function renderEditor(
   );
 }
 
+function useDesktopViewport() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(min-width: 64rem)",
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
+
 describe("MenuReviewEditor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -93,28 +106,59 @@ describe("MenuReviewEditor", () => {
     vi.restoreAllMocks();
   });
 
-  it("uses image/menu tabs and keeps validation count and save state accessible", async () => {
+  it("connects each mobile tab to one labelled tabpanel", async () => {
     const user = userEvent.setup();
     renderEditor(initialDraft(true));
 
-    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    const contentTab = screen.getByRole("tab", { name: "菜單編輯" });
+    const sourceTab = screen.getByRole("tab", { name: "原始圖片" });
+    const contentPanel = screen.getByRole("tabpanel", { name: "菜單編輯" });
+    const sourcePanel = screen.getByRole("tabpanel", { name: "原始圖片" });
+    expect(contentTab).toHaveAttribute("id", "menu-review-tab-content");
+    expect(contentTab).toHaveAttribute(
+      "aria-controls",
+      "menu-review-panel-content",
     );
-    expect(
-      screen.getByRole("tab", { name: "菜單編輯" }),
-    ).not.toHaveAttribute("aria-controls");
+    expect(contentPanel).toHaveAttribute("id", "menu-review-panel-content");
+    expect(contentPanel).toHaveAttribute(
+      "aria-labelledby",
+      "menu-review-tab-content",
+    );
+    expect(sourceTab).toHaveAttribute("id", "menu-review-tab-source");
+    expect(sourceTab).toHaveAttribute(
+      "aria-controls",
+      "menu-review-panel-source",
+    );
+    expect(sourcePanel).toHaveAttribute("id", "menu-review-panel-source");
+    expect(sourcePanel).toHaveAttribute(
+      "aria-labelledby",
+      "menu-review-tab-source",
+    );
+    expect(contentTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("status")).toHaveTextContent("1 個待處理問題");
     expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
 
-    await user.click(screen.getByRole("tab", { name: "原始圖片" }));
+    await user.click(sourceTab);
     expect(screen.getByRole("img", { name: "菜單原始圖片 1" })).toBeVisible();
 
     await user.keyboard("{ArrowLeft}");
-    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveFocus();
-    expect(
-      screen.getByRole("tabpanel", { name: "菜單編輯" }),
-    ).toHaveAttribute("data-active", "true");
+    expect(contentTab).toHaveFocus();
+    expect(contentPanel).toHaveAttribute("data-active", "true");
+  });
+
+  it("uses labelled regions instead of orphaned tabpanels in the desktop two-column view", () => {
+    useDesktopViewport();
+    renderEditor();
+
+    expect(screen.queryAllByRole("tabpanel")).toHaveLength(0);
+    expect(screen.getByRole("region", { name: "原始圖片" })).toHaveAttribute(
+      "aria-labelledby",
+      "menu-review-source-heading",
+    );
+    expect(screen.getByRole("region", { name: "菜單編輯" })).toHaveAttribute(
+      "aria-labelledby",
+      "menu-review-content-heading",
+    );
   });
 
   it("switches to menu content before focusing a selected issue", async () => {

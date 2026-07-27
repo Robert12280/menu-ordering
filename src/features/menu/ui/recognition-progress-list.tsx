@@ -1,18 +1,19 @@
 import Link from "next/link";
-import type { UploadedMenuImage } from "./menu-upload-form";
+import {
+  CheckCircle,
+  CircleNotch,
+  Clock,
+  WarningCircle,
+} from "@phosphor-icons/react/ssr";
+import type {
+  RecognitionPageView,
+  RecognitionStatus,
+} from "./recognition-progress-model";
 
-export type RecognitionStatus =
-  | "queued"
-  | "processing"
-  | "completed"
-  | "failed";
-
-export type RecognitionPageView = Omit<UploadedMenuImage, "status"> & {
-  attempts: number;
-  fileName: string;
-  status: RecognitionStatus;
-  history: RecognitionStatus[];
-};
+export type {
+  RecognitionPageView,
+  RecognitionStatus,
+} from "./recognition-progress-model";
 
 export interface RecognitionProgressListProps {
   pages: RecognitionPageView[];
@@ -29,12 +30,12 @@ export const recognitionStatusCopy = {
   failed: "辨識失敗，可重新上傳",
 } satisfies Record<RecognitionPageView["status"], string>;
 
-const statusIcons: Record<RecognitionStatus, string> = {
-  queued: "○",
-  processing: "◌",
-  completed: "✓",
-  failed: "!",
-};
+const statusIcons = {
+  queued: Clock,
+  processing: CircleNotch,
+  completed: CheckCircle,
+  failed: WarningCircle,
+} satisfies Record<RecognitionStatus, typeof Clock>;
 
 export function RecognitionProgressList({
   pages,
@@ -44,9 +45,24 @@ export function RecognitionProgressList({
   reviewHref,
 }: RecognitionProgressListProps) {
   if (pages.length === 0 && totalCount === 0) return null;
+  const completedCount = pages.filter(
+    (page) => page.status === "completed",
+  ).length;
+  const reviewStatus =
+    reviewReady && reviewHref
+      ? "可以開始校對菜單"
+      : "辨識完成後即可開始校對菜單";
 
   return (
     <section className="recognition-progress" role="region" aria-label="菜單辨識進度">
+      <p
+        className="visually-hidden"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {`已完成 ${completedCount} / ${totalCount} 頁辨識，${uploadedCount} / ${totalCount} 張圖片已排入辨識，${reviewStatus}`}
+      </p>
       <div className="recognition-progress-summary">
         <label htmlFor="recognition-upload-progress">
           已上傳 {uploadedCount} / {totalCount} 張
@@ -65,21 +81,24 @@ export function RecognitionProgressList({
         <ol className="recognition-progress-list">
           {[...pages]
             .sort((left, right) => left.position - right.position)
-            .map((page) => (
-              <li
-                key={page.imageId}
-                data-testid={`recognition-page-${page.position + 1}`}
-                data-status={page.status}
-                data-attempt-count={page.attempts}
-              >
-                <span aria-hidden="true">{statusIcons[page.status]}</span>
-                <div>
-                  <strong>{`第 ${page.position + 1} 頁${recognitionStatusCopy[page.status]}`}</strong>
-                  <span>{page.fileName}</span>
-                  <small>{`嘗試 ${page.attempts} 次`}</small>
-                </div>
-              </li>
-            ))}
+            .map((page) => {
+              const StatusIcon = statusIcons[page.status];
+              return (
+                <li
+                  key={page.imageId}
+                  data-testid={`recognition-page-${page.position + 1}`}
+                  data-status={page.status}
+                  data-attempt-count={page.attempts}
+                >
+                  <StatusIcon aria-hidden="true" size={22} weight="bold" />
+                  <div>
+                    <strong>{`第 ${page.position + 1} 頁${recognitionStatusCopy[page.status]}`}</strong>
+                    <span>{page.fileName}</span>
+                    <small>{`嘗試 ${page.attempts} 次`}</small>
+                  </div>
+                </li>
+              );
+            })}
         </ol>
       ) : null}
       {reviewReady && reviewHref ? (

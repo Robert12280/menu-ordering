@@ -369,7 +369,7 @@
   min-width: 44px;
   height: 44px;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   border-radius: 50%;
   font-size: 1.5rem;
 }
@@ -420,7 +420,7 @@
 .bottom-sheet .quantity-control input {
   width: 44px;
   height: 44px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-control-border);
   background: var(--color-surface);
   text-align: center;
 }
@@ -452,7 +452,7 @@
 }
 
 @media (min-width: 64rem) {
-  .menu-review-editor > .tabs {
+  .menu-review-editor > .tabs[role="tablist"] {
     display: none;
   }
 

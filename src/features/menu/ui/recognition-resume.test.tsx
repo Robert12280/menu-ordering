@@ -65,6 +65,11 @@ describe("RecognitionResume", () => {
     expect(item).toHaveTextContent("辨識中");
     expect(item).toHaveTextContent("嘗試 1 次");
     expect(item).not.toHaveAttribute("data-path");
+    expect(
+      screen.getAllByRole("region", { name: "菜單辨識進度" }),
+    ).toHaveLength(1);
+    expect(document.querySelectorAll("[aria-live='polite']")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
   });
 
   it("polls to reviewing, offers review, and stops polling", async () => {

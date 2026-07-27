@@ -197,6 +197,12 @@ export function OrderTabs({
       participantId: initialSnapshot.currentParticipantId,
     });
     outboxRef.current = outbox;
+    const persistedQueuedCount = outbox.entries().length;
+    queueMicrotask(() => {
+      if (disposed) return;
+      setQueuedCount(persistedQueuedCount);
+      if (persistedQueuedCount > 0) setHadQueuedChanges(true);
+    });
 
     const loadSnapshot = async (signal?: AbortSignal) => {
       const response = await fetch(
@@ -222,9 +228,15 @@ export function OrderTabs({
           participantId: initialSnapshot.currentParticipantId,
           loadSnapshot,
           replay: async (latestSnapshot, signal) => {
-            const result = await outbox.replay(latestSnapshot, signal);
-            setQueuedCount(0);
-            return result;
+            try {
+              const result = await outbox.replay(latestSnapshot, signal);
+              if (result.replayed.length > 0 || result.discarded > 0) {
+                setHadQueuedChanges(true);
+              }
+              return result;
+            } finally {
+              setQueuedCount(outbox.entries().length);
+            }
           },
           onSnapshot: applySnapshot,
           onPresence: (onlineParticipantIds) => {
@@ -402,7 +414,9 @@ export function OrderTabs({
     );
   }
 
-  if (finalSnapshot) return <OrderSummary snapshot={finalSnapshot} />;
+  if (finalSnapshot) {
+    return <OrderSummary snapshot={finalSnapshot} focusOnMount />;
+  }
 
   const activeTab = tabs.find((tab) => tab.value === selectedTab) ?? tabs[0];
 

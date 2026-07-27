@@ -1,13 +1,23 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  OrderOutboxEntry,
+  OrderOutboxReplayResult,
+} from "@/features/realtime/browser/order-outbox";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 
 const realtimeMocks = vi.hoisted(() => ({
   connect: vi.fn(),
   disconnect: vi.fn(async () => undefined),
   enqueue: vi.fn(),
-  replay: vi.fn(async () => ({ replayed: [], discarded: 0 })),
+  entries: vi.fn(() => [] as OrderOutboxEntry[]),
+  replay: vi.fn(
+    async (): Promise<OrderOutboxReplayResult> => ({
+      replayed: [],
+      discarded: 0,
+    }),
+  ),
   options: undefined as
     | undefined
     | {
@@ -27,6 +37,7 @@ vi.mock("@/features/realtime/browser/room-channel", () => ({
 vi.mock("@/features/realtime/browser/order-outbox", () => ({
   OrderOutbox: class OrderOutbox {
     enqueue = realtimeMocks.enqueue;
+    entries = realtimeMocks.entries;
     replay = realtimeMocks.replay;
   },
 }));
@@ -88,6 +99,7 @@ function snapshot(currentParticipantId = GUEST_ID): RoomSnapshot {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  realtimeMocks.entries.mockReturnValue([]);
   realtimeMocks.options = undefined;
 });
 
@@ -191,7 +203,15 @@ describe("OrderTabs", () => {
     await user.click(screen.getByRole("button", { name: "確認結束" }));
     expect(lockRoom).toHaveBeenCalledOnce();
     expect(lockRoom).toHaveBeenCalledWith(5);
-    expect(await screen.findByRole("heading", { name: "點餐結算" })).toBeVisible();
+    const summaryHeading = await screen.findByRole("heading", {
+      name: "點餐結算",
+    });
+    expect(summaryHeading).toBeVisible();
+    expect(summaryHeading).toHaveAttribute("tabindex", "-1");
+    await waitFor(() => expect(summaryHeading).toHaveFocus());
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已完成，已切換到點餐結算",
+    );
     expect(screen.getByText("總計 NT$240")).toBeVisible();
     expect(screen.queryByText("總計 NT$214")).not.toBeInTheDocument();
     expect(replaceState).toHaveBeenCalledWith(
@@ -508,6 +528,141 @@ describe("OrderTabs", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "點餐已結束，房間目前為唯讀，離線變更無法套用",
     );
+  });
+
+  it("initializes offline history from persisted outbox entries after reload", async () => {
+    realtimeMocks.entries.mockReturnValue([
+      {
+        input: {
+          mutationId: "persisted-1",
+          itemId: ITEM_ID,
+          selectedOptions: [],
+          quantity: 1,
+          expectedVersion: null,
+        },
+        createdAt: "2026-07-27T00:00:00.000Z",
+      },
+      {
+        input: {
+          mutationId: "persisted-2",
+          itemId: ITEM_ID,
+          selectedOptions: [],
+          quantity: 1,
+          expectedVersion: null,
+        },
+        createdAt: "2026-07-27T00:00:01.000Z",
+      },
+    ]);
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("offline");
+      return realtimeMocks.disconnect;
+    });
+
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "目前離線，2 筆變更會在恢復連線後同步",
+    );
+  });
+
+  it("syncs the queued count from remaining persisted entries after a partial replay failure", async () => {
+    const persistedEntry = {
+      input: {
+        mutationId: "persisted-1",
+        itemId: ITEM_ID,
+        selectedOptions: [],
+        quantity: 1,
+        expectedVersion: null,
+      },
+      createdAt: "2026-07-27T00:00:00.000Z",
+    };
+    realtimeMocks.entries
+      .mockReturnValueOnce([persistedEntry, { ...persistedEntry, input: {
+        ...persistedEntry.input,
+        mutationId: "persisted-2",
+      } }])
+      .mockReturnValue([persistedEntry]);
+    realtimeMocks.replay.mockRejectedValueOnce(new Error("still offline"));
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("offline");
+      return realtimeMocks.disconnect;
+    });
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+    await screen.findByText(/2 筆變更/u);
+
+    await act(async () => {
+      await expect(realtimeMocks.options?.replay(snapshot())).rejects.toThrow(
+        "still offline",
+      );
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "目前離線，1 筆變更會在恢復連線後同步",
+    );
+  });
+
+  it("keeps truthful discard history after a locked replay clears persisted entries", async () => {
+    const persistedEntry = {
+      input: {
+        mutationId: "persisted-1",
+        itemId: ITEM_ID,
+        selectedOptions: [],
+        quantity: 1,
+        expectedVersion: null,
+      },
+      createdAt: "2026-07-27T00:00:00.000Z",
+    };
+    realtimeMocks.entries
+      .mockReturnValueOnce([persistedEntry])
+      .mockReturnValue([]);
+    realtimeMocks.replay.mockResolvedValueOnce({
+      replayed: [],
+      discarded: 1,
+      reason: "無法同步：點餐已結束",
+    });
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("offline");
+      return realtimeMocks.disconnect;
+    });
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+    await screen.findByText(/1 筆變更/u);
+
+    await act(async () => {
+      await realtimeMocks.options?.replay({
+        ...snapshot(),
+        status: "locked",
+      });
+      realtimeMocks.options?.onStatus("locked");
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀，離線變更無法套用",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent("1 筆");
   });
 
   it("does not count a change when persisting it to the outbox fails", async () => {

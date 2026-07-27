@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import QRCode from "qrcode";
 import {
   validateMenuDraft,
@@ -56,9 +61,40 @@ interface PublishedInvite {
 
 const RAW_INVITE_TOKEN_PATTERN = /^[0-9a-f]{32}$/;
 const REVIEW_TABS = [
-  { value: "content", label: "菜單編輯" },
-  { value: "source", label: "原始圖片" },
+  {
+    value: "content",
+    label: "菜單編輯",
+    tabId: "menu-review-tab-content",
+    panelId: "menu-review-panel-content",
+  },
+  {
+    value: "source",
+    label: "原始圖片",
+    tabId: "menu-review-tab-source",
+    panelId: "menu-review-panel-source",
+  },
 ] as const;
+const DESKTOP_REVIEW_QUERY = "(min-width: 64rem)";
+
+function subscribeToDesktopReviewViewport(onChange: () => void) {
+  if (typeof window === "undefined" || !window.matchMedia) {
+    return () => undefined;
+  }
+  const media = window.matchMedia(DESKTOP_REVIEW_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function desktopReviewSnapshot() {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.(DESKTOP_REVIEW_QUERY).matches)
+  );
+}
+
+function desktopReviewServerSnapshot() {
+  return false;
+}
 
 function roomInviteStorageKey(roomId: string): string {
   return `room:${roomId}:invite-token`;
@@ -126,6 +162,11 @@ export function MenuReviewEditor({
   const [recoveryCheckedRoomId, setRecoveryCheckedRoomId] = useState<
     string | null
   >(initiallyPublished ? null : roomId);
+  const isDesktopReview = useSyncExternalStore(
+    subscribeToDesktopReviewViewport,
+    desktopReviewSnapshot,
+    desktopReviewServerSnapshot,
+  );
   const issues = useMemo(() => validateMenuDraft(draft), [draft]);
   const activePublishedInvite =
     publishedInvite?.roomId === roomId ? publishedInvite : undefined;
@@ -461,12 +502,17 @@ export function MenuReviewEditor({
 
         <div className="menu-review-workspace">
           <section
+            id="menu-review-panel-source"
             className="menu-review-source menu-review-panel"
             data-active={selectedTab === "source"}
-            role="tabpanel"
-            aria-label="原始圖片"
+            role={isDesktopReview ? "region" : "tabpanel"}
+            aria-labelledby={
+              isDesktopReview
+                ? "menu-review-source-heading"
+                : "menu-review-tab-source"
+            }
           >
-            <h2>原始圖片</h2>
+            <h2 id="menu-review-source-heading">原始圖片</h2>
             <div className="menu-review-images">
               {imageUrls.map((url, index) => (
                 // These are short-lived, host-scoped signed image URLs.
@@ -482,11 +528,17 @@ export function MenuReviewEditor({
 
           <div className="menu-review-editor-column">
             <section
+              id="menu-review-panel-content"
               className="menu-review-content menu-review-panel"
               data-active={selectedTab === "content"}
-              role="tabpanel"
-              aria-label="菜單編輯"
+              role={isDesktopReview ? "region" : "tabpanel"}
+              aria-labelledby={
+                isDesktopReview
+                  ? "menu-review-content-heading"
+                  : "menu-review-tab-content"
+              }
             >
+              <h2 id="menu-review-content-heading">菜單編輯</h2>
               <fieldset disabled={busy} className="menu-editor-fields">
               <legend className="visually-hidden">菜單欄位</legend>
 

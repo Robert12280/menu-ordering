@@ -242,7 +242,7 @@ describe("MenuUploadForm", () => {
       fetchMock.mock.invocationCallOrder[2],
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "1 張圖片已排入辨識",
+      "1 / 1 張圖片已排入辨識",
     );
   });
 

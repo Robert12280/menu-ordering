@@ -80,6 +80,94 @@ function cssDurationMs(value: string) {
   );
 }
 
+function parseRgb(value: string) {
+  const channels = value.match(/[\d.]+/gu)?.map(Number);
+  if (!channels || channels.length < 3) {
+    throw new Error(`unsupported_css_color:${value}`);
+  }
+  return channels.slice(0, 3).map((channel) => channel / 255);
+}
+
+function contrastRatio(foreground: string, background: string) {
+  const luminance = (value: string) => {
+    const [red, green, blue] = parseRgb(value).map((channel) =>
+      channel <= 0.04045
+        ? channel / 12.92
+        : ((channel + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+  };
+  const foregroundLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  return (
+    (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) /
+    (Math.min(foregroundLuminance, backgroundLuminance) + 0.05)
+  );
+}
+
+async function expectReadableSurface(locator: Locator) {
+  const colors = await locator.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      foreground: style.color,
+      background: style.backgroundColor,
+    };
+  });
+  expect(
+    contrastRatio(colors.foreground, colors.background),
+    `${colors.foreground} on ${colors.background}`,
+  ).toBeGreaterThanOrEqual(4.5);
+}
+
+async function expectControlBorder(locator: Locator) {
+  const colors = await locator.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      border: style.borderTopColor,
+      background: style.backgroundColor,
+    };
+  });
+  expect(
+    contrastRatio(colors.border, colors.background),
+    `${colors.border} border on ${colors.background}`,
+  ).toBeGreaterThanOrEqual(3);
+}
+
+test("control border token maintains 3:1 contrast in light and dark themes", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const colors = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      const resolveColor = (value: string) => {
+        const probe = document.createElement("span");
+        probe.style.backgroundColor = value;
+        document.body.append(probe);
+        const resolved = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return resolved;
+      };
+      const controlBorder = style
+        .getPropertyValue("--color-control-border")
+        .trim();
+      const surface = style.getPropertyValue("--color-surface").trim();
+      return {
+        controlBorder: resolveColor(controlBorder),
+        controlBorderDefined: controlBorder.length > 0,
+        surface: resolveColor(surface),
+      };
+    });
+    expect(colors.controlBorderDefined).toBe(true);
+    expect(
+      contrastRatio(colors.controlBorder, colors.surface),
+      `${colorScheme}: ${colors.controlBorder} on ${colors.surface}`,
+    ).toBeGreaterThanOrEqual(3);
+  }
+});
+
 test.describe("adaptive theme and motion preferences", () => {
   test.use({ colorScheme: "dark" });
 
@@ -157,7 +245,24 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   });
 
   await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");
+  const ownedRoomId = await page.evaluate(async () => {
+    const response = await fetch("/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+    });
+    const body = (await response.json()) as { roomId: string };
+    return body.roomId;
+  });
+  await page.reload();
+  const ownedRoomCard = page
+    .getByRole("region", { name: "最近的點餐房" })
+    .locator("li")
+    .filter({ has: page.locator(`a[href="/rooms/${ownedRoomId}/resume"]`) })
+    .first();
+  await expect(ownedRoomCard).toBeVisible();
+  await expectReadableSurface(ownedRoomCard);
 
   const privacyLink = page.getByRole("link", { name: "隱私說明" });
   await expect(privacyLink).toHaveAttribute("href", "/privacy");
@@ -192,6 +297,10 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await page.keyboard.press("Enter");
 
   const progress = page.getByRole("region", { name: "菜單辨識進度" });
+  const progressStatus = progress.getByRole("status");
+  await expect(progressStatus).toHaveCount(1);
+  await expect(progressStatus).toHaveAttribute("aria-live", "polite");
+  await expect(progressStatus).toHaveAttribute("aria-atomic", "true");
   const uploadError = page.locator("form.menu-upload-form").getByRole("alert");
   const firstRecognitionPage = progress.getByTestId("recognition-page-1");
   const uploadOutcome = await Promise.race([
@@ -227,6 +336,28 @@ test("keyboard-only host journey remains accessible from upload through lock", a
     page.getByRole("heading", { name: "檢查並發布菜單" }),
   ).toBeVisible({ timeout: 30_000 });
   await expectNoPageOverflow(page);
+  const contentTab = page.getByRole("tab", { name: "菜單編輯" });
+  const contentPanel = page.getByRole("tabpanel", { name: "菜單編輯" });
+  await expect(contentTab).toHaveAttribute("id", "menu-review-tab-content");
+  await expect(contentTab).toHaveAttribute(
+    "aria-controls",
+    "menu-review-panel-content",
+  );
+  await expect(contentPanel).toHaveAttribute("id", "menu-review-panel-content");
+  await expect(contentPanel).toHaveAttribute(
+    "aria-labelledby",
+    "menu-review-tab-content",
+  );
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(
+    page.getByRole("tablist", { name: "菜單檢視" }),
+  ).toBeHidden();
+  await expect(page.getByRole("tabpanel")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "原始圖片" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "菜單編輯" })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole("tablist", { name: "菜單檢視" })).toBeVisible();
 
   const lastReviewItem = page.locator(".menu-editor-items > li").last();
   const reviewActions = page.getByRole("complementary", {
@@ -241,6 +372,10 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   ).toBeGreaterThanOrEqual(12);
 
   const price = page.getByLabel("品項 1 價格（TWD 整數）");
+  await expectReadableSurface(page.locator(".menu-editor-fields"));
+  await expectReadableSurface(page.locator(".menu-editor-category").first());
+  await expectReadableSurface(page.locator(".menu-item-editor").first());
+  await expectControlBorder(price);
   await expect(price).toHaveAccessibleName("品項 1 價格（TWD 整數）");
   await expectMinimumTarget(price);
   await tabTo(page, price);
@@ -276,6 +411,8 @@ test("keyboard-only host journey remains accessible from upload through lock", a
 
   const lastMenuItem = page.locator(".menu-item-card").last();
   const orderDock = page.getByLabel("我的餐點總計");
+  await expectReadableSurface(lastMenuItem);
+  await expectReadableSurface(orderDock);
   await expect(orderDock).toHaveCSS("position", "fixed");
   await expectContentAboveBar(lastMenuItem, orderDock);
   expect(
@@ -300,6 +437,10 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await tabTo(page, addOrder);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "自訂木瓜牛奶" })).toBeHidden();
+  await page.getByRole("tab", { name: "我的餐點" }).click();
+  const orderLine = page.locator(".order-line").first();
+  await expect(orderLine).toBeVisible();
+  await expectReadableSurface(orderLine);
 
   await page.context().setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
@@ -320,9 +461,11 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await expectMinimumTarget(confirm);
   await tabTo(page, confirm);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "點餐結算" })).toBeVisible({
+  const summaryHeading = page.getByRole("heading", { name: "點餐結算" });
+  await expect(summaryHeading).toBeVisible({
     timeout: 30_000,
   });
+  await expect(summaryHeading).toBeFocused();
   await expect(page).toHaveURL(/\/summary$/u);
   await expectNoPageOverflow(page);
 });

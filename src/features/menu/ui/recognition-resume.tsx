@@ -163,11 +163,7 @@ export function RecognitionResume({
   }
 
   return (
-    <section
-      className="recognition-resume"
-      aria-label="菜單辨識進度"
-      aria-live="polite"
-    >
+    <div className="recognition-resume">
       {updateFailed ? (
         <p role="alert">進度暫時無法更新，將自動重試。</p>
       ) : null}
@@ -183,6 +179,6 @@ export function RecognitionResume({
         reviewReady={progress.roomStatus === "reviewing" && progress.reviewReady}
         reviewHref={`/rooms/${progress.roomId}/review`}
       />
-    </section>
+    </div>
   );
 }

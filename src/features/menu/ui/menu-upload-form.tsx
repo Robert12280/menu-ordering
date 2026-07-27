@@ -18,9 +18,12 @@ import {
 import { MenuImageList, type SelectedMenuImageView } from "./menu-image-list";
 import {
   RecognitionProgressList,
-  type RecognitionPageView,
-  type RecognitionStatus,
 } from "./recognition-progress-list";
+import type {
+  RecognitionPageView,
+  RecognitionStatus,
+  UploadedMenuImageView,
+} from "./recognition-progress-model";
 
 interface RoomResponse {
   roomId: string;
@@ -29,13 +32,6 @@ interface RoomResponse {
 interface PreparedMenuImageUpload {
   imageId: string;
   signedUpload: { path: string; token: string };
-}
-
-export interface UploadedMenuImage {
-  imageId: string;
-  jobId: string;
-  position: number;
-  status: "queued";
 }
 
 interface RecognitionProgressResponse {
@@ -324,7 +320,9 @@ export function MenuUploadForm() {
           },
         );
         const uploaded =
-          await readSuccessfulJson<UploadedMenuImage>(confirmationResponse);
+          await readSuccessfulJson<UploadedMenuImageView>(
+            confirmationResponse,
+          );
         setUploadedPages((current) => [
           ...current,
           {
@@ -381,10 +379,6 @@ export function MenuUploadForm() {
       <Button type="submit" pending={isUploading} disabled={images.length === 0}>
         建立房間並上傳
       </Button>
-
-      {uploadedCount > 0 ? (
-        <p role="status">{uploadedCount} 張圖片已排入辨識</p>
-      ) : null}
 
       <RecognitionProgressList
         pages={uploadedPages}

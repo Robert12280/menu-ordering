@@ -20,7 +20,7 @@ test("only the anonymous host can list and return to a created room", async ({
   const roomId = created.body.roomId as string;
 
   await host.goto("/");
-  const ownedRooms = host.getByRole("region", { name: "我的房間" });
+  const ownedRooms = host.getByRole("region", { name: "最近的點餐房" });
   const resumeLink = ownedRooms.getByRole("link", { name: /回到房間/u });
   await expect(resumeLink).toHaveAttribute("href", `/rooms/${roomId}/resume`);
 
@@ -29,7 +29,7 @@ test("only the anonymous host can list and return to a created room", async ({
     const other = await otherContext.newPage();
     await other.goto("/");
     await expect(
-      other.getByRole("region", { name: "我的房間" })
+      other.getByRole("region", { name: "最近的點餐房" })
         .getByRole("link", { name: /回到房間/u }),
     ).toHaveCount(0);
   } finally {
