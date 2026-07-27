@@ -65,7 +65,7 @@ describe("order room presentation components", () => {
       <OrderSyncNotice
         status="locked"
         queuedCount={0}
-        hadQueuedChanges
+        hadDiscardedQueuedChanges
       />,
     );
 

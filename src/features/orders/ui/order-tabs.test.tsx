@@ -487,7 +487,7 @@ describe("OrderTabs", () => {
     expect(screen.getByRole("tab", { name: "我的餐點" })).toHaveFocus();
   });
 
-  it("clears the queued count only after a successful replay", async () => {
+  it("does not report discarded changes after a successful replay is followed by lock", async () => {
     realtimeMocks.connect.mockImplementation(async (options) => {
       realtimeMocks.options = options;
       options.onStatus("online");
@@ -518,7 +518,10 @@ describe("OrderTabs", () => {
     ).rejects.toThrow("still offline");
     expect(screen.getByRole("status")).toHaveTextContent("1 筆變更");
 
-    realtimeMocks.replay.mockResolvedValueOnce({ replayed: [], discarded: 0 });
+    realtimeMocks.replay.mockResolvedValueOnce({
+      replayed: [{ id: "replayed-line" }],
+      discarded: 0,
+    });
     await act(async () => {
       await realtimeMocks.options?.replay(snapshot());
     });
@@ -526,7 +529,10 @@ describe("OrderTabs", () => {
 
     await act(async () => realtimeMocks.options?.onStatus("locked"));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "點餐已結束，房間目前為唯讀，離線變更無法套用",
+      "點餐已結束，房間目前為唯讀",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "離線變更無法套用",
     );
   });
 

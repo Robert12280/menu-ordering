@@ -103,7 +103,8 @@ export function OrderTabs({
   const [lockOrigin, setLockOrigin] = useState<HTMLButtonElement | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const [queuedCount, setQueuedCount] = useState(0);
-  const [hadQueuedChanges, setHadQueuedChanges] = useState(false);
+  const [hadDiscardedQueuedChanges, setHadDiscardedQueuedChanges] =
+    useState(false);
   const [syncStatus, setSyncStatus] = useState<RoomSyncStatus | null>(
     enableRealtime ? "syncing" : null,
   );
@@ -201,7 +202,6 @@ export function OrderTabs({
     queueMicrotask(() => {
       if (disposed) return;
       setQueuedCount(persistedQueuedCount);
-      if (persistedQueuedCount > 0) setHadQueuedChanges(true);
     });
 
     const loadSnapshot = async (signal?: AbortSignal) => {
@@ -230,8 +230,8 @@ export function OrderTabs({
           replay: async (latestSnapshot, signal) => {
             try {
               const result = await outbox.replay(latestSnapshot, signal);
-              if (result.replayed.length > 0 || result.discarded > 0) {
-                setHadQueuedChanges(true);
+              if (result.discarded > 0) {
+                setHadDiscardedQueuedChanges(true);
               }
               return result;
             } finally {
@@ -330,7 +330,6 @@ export function OrderTabs({
       ) {
         outboxRef.current.enqueue(input);
         setQueuedCount((count) => count + 1);
-        setHadQueuedChanges(true);
         setSyncStatus("offline");
         setCustomizer(null);
         return;
@@ -452,7 +451,7 @@ export function OrderTabs({
           snapshot.status === "locked" ? "locked" : syncStatus
         }
         queuedCount={queuedCount}
-        hadQueuedChanges={hadQueuedChanges}
+        hadDiscardedQueuedChanges={hadDiscardedQueuedChanges}
       />
 
       <div className="order-room-tabs">

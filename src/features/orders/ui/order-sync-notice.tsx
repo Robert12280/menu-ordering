@@ -4,13 +4,13 @@ import { InlineNotice } from "@/ui/inline-notice";
 export interface OrderSyncNoticeProps {
   status: RoomSyncStatus | null;
   queuedCount?: number;
-  hadQueuedChanges?: boolean;
+  hadDiscardedQueuedChanges?: boolean;
 }
 
 export function OrderSyncNotice({
   status,
   queuedCount = 0,
-  hadQueuedChanges = false,
+  hadDiscardedQueuedChanges = false,
 }: OrderSyncNoticeProps) {
   if (status === "syncing") {
     return (
@@ -35,7 +35,7 @@ export function OrderSyncNotice({
       <InlineNotice className="sync-status sync-status-locked">
         {queuedCount > 0
           ? `點餐已結束，房間目前為唯讀，${queuedCount} 筆離線變更無法套用`
-          : hadQueuedChanges
+          : hadDiscardedQueuedChanges
             ? "點餐已結束，房間目前為唯讀，離線變更無法套用"
             : "點餐已結束，房間目前為唯讀"}
       </InlineNotice>
