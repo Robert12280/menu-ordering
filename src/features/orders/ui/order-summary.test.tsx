@@ -157,6 +157,33 @@ describe("order summary", () => {
       "true",
     );
     expect(screen.getByText("NT$144")).toHaveClass("tabular-nums");
+    expect(screen.getByText("NT$70")).toHaveClass("tabular-nums");
+    expect(screen.getByText("小美 2 份")).toHaveClass("tabular-nums");
+    expect(screen.getByText("阿明 1 份")).toHaveClass("tabular-nums");
+  });
+
+  it("shows the shared empty state in both settlement views", async () => {
+    const user = userEvent.setup();
+    const emptySnapshot = snapshot();
+    emptySnapshot.orderLines = [];
+
+    render(<OrderSummary snapshot={emptySnapshot} />);
+
+    expect(
+      screen.getByRole("heading", { name: "這個房間沒有點餐內容" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText("點餐已結束，因此目前沒有需要結算的項目。"),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "依參與者" }));
+
+    expect(
+      screen.getByRole("heading", { name: "這個房間沒有點餐內容" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText("點餐已結束，因此目前沒有需要結算的項目。"),
+    ).toBeVisible();
   });
 
   it("uses roving focus and supports all standard horizontal tab keys", async () => {

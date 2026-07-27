@@ -18,6 +18,7 @@
 
 .ordering-page-shell > *,
 .ordering-room > *,
+.ordering-room-layout > *,
 .summary-page > *,
 .order-summary > *,
 .summary-row-heading > * {
@@ -83,7 +84,10 @@
 }
 
 @media (min-width: 48rem) {
-  .app-page,
+  .app-page {
+    padding-inline: var(--space-8);
+  }
+
   .ordering-page-shell {
     padding-inline: var(--space-8) !important;
   }

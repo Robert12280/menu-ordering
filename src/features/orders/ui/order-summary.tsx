@@ -121,6 +121,7 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
   type SummaryTab = "item" | "participant";
   const [selectedTab, setSelectedTab] = useState<SummaryTab>("item");
   const summary = buildOrderSummary(snapshot);
+  const isEmpty = summary.byItem.length === 0;
   const tabs = [
     { value: "item", label: "依品項", tabId: "summary-tab-item", panelId: "summary-panel-item" },
     { value: "participant", label: "依參與者", tabId: "summary-tab-participant", panelId: "summary-panel-participant" },
@@ -140,7 +141,7 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
 
       {selectedTab === "item" ? (
         <div id="summary-panel-item" role="tabpanel" aria-labelledby="summary-tab-item">
-          {summary.byItem.length > 0 ? (
+          {!isEmpty ? (
             <ul className="summary-list">
               {summary.byItem.map((row) => (
                 <li key={row.key}>
@@ -172,24 +173,30 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
         </div>
       ) : (
         <div id="summary-panel-participant" role="tabpanel" aria-labelledby="summary-tab-participant">
-          <ul className="summary-list">
-            {summary.byParticipant.map((participant) => (
-              <li key={participant.participantId}>
-                <div className="summary-row-heading">
-                  <h2>{participant.nickname}</h2>
-                  <strong className="tabular-nums">{formatTwd(participant.totalTwd)}</strong>
-                </div>
-                <ul className="summary-attribution">
-                  {participant.lines.map((line, index) => (
-                    <li key={`${line.itemId}:${line.optionNames.join("|")}:${index}`}>
-                      <span className="tabular-nums">{line.itemName}{line.optionNames.length > 0 ? `（${line.optionNames.join("、")}）` : ""} × {line.quantity}</span>
-                      <span className="tabular-nums">{formatTwd(line.subtotalTwd)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
+          {isEmpty ? (
+            <EmptyState title="這個房間沒有點餐內容">
+              點餐已結束，因此目前沒有需要結算的項目。
+            </EmptyState>
+          ) : (
+            <ul className="summary-list">
+              {summary.byParticipant.map((participant) => (
+                <li key={participant.participantId}>
+                  <div className="summary-row-heading">
+                    <h2>{participant.nickname}</h2>
+                    <strong className="tabular-nums">{formatTwd(participant.totalTwd)}</strong>
+                  </div>
+                  <ul className="summary-attribution">
+                    {participant.lines.map((line, index) => (
+                      <li key={`${line.itemId}:${line.optionNames.join("|")}:${index}`}>
+                        <span className="tabular-nums">{line.itemName}{line.optionNames.length > 0 ? `（${line.optionNames.join("、")}）` : ""} × {line.quantity}</span>
+                        <span className="tabular-nums">{formatTwd(line.subtotalTwd)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </section>
