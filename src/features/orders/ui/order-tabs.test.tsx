@@ -13,6 +13,10 @@ const realtimeMocks = vi.hoisted(() => ({
     | {
         onStatus: (status: "syncing" | "online" | "offline" | "locked") => void;
         onSnapshot: (snapshot: RoomSnapshot) => void;
+        replay: (
+          snapshot: RoomSnapshot,
+          signal?: AbortSignal,
+        ) => Promise<{ replayed: unknown[]; discarded: number }>;
         signal?: AbortSignal;
       },
 }));
@@ -136,13 +140,13 @@ describe("OrderTabs", () => {
     expect(card).toHaveTextContent("起 NT$70");
     expect(card).toHaveTextContent("全桌已點 3 份");
     expect(screen.getByText("小美（你）").closest("li")).toHaveAttribute("aria-current", "true");
-    expect(screen.getByText("我的點餐 2 份")).toBeVisible();
+    expect(screen.getByText("我的餐點 2 份")).toBeVisible();
     expect(screen.getByText("NT$144")).toBeVisible();
     expect(screen.queryByRole("button", { name: "結束點餐" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "大家點了什麼" }));
+    await user.click(screen.getByRole("tab", { name: "大家點了" }));
     expect(screen.getByRole("heading", { name: "主揪" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    await user.click(screen.getByRole("tab", { name: "我的餐點" }));
     expect(screen.getByRole("button", { name: "編輯 珍珠奶茶" })).toBeVisible();
   });
 
@@ -203,8 +207,8 @@ describe("OrderTabs", () => {
     render(<OrderTabs initialSnapshot={snapshot()} saveLine={vi.fn()} removeLine={vi.fn()} />);
 
     const menuTab = screen.getByRole("tab", { name: "菜單" });
-    const everyoneTab = screen.getByRole("tab", { name: "大家點了什麼" });
-    const mineTab = screen.getByRole("tab", { name: "我的點餐" });
+    const everyoneTab = screen.getByRole("tab", { name: "大家點了" });
+    const mineTab = screen.getByRole("tab", { name: "我的餐點" });
     expect(menuTab).toHaveAttribute("tabindex", "0");
     expect(everyoneTab).toHaveAttribute("tabindex", "-1");
     expect(mineTab).toHaveAttribute("tabindex", "-1");
@@ -233,7 +237,7 @@ describe("OrderTabs", () => {
     await user.click(screen.getByRole("button", { name: "自訂 珍珠奶茶" }));
     await user.click(screen.getByLabelText("大杯"));
     await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    await user.click(screen.getByRole("tab", { name: "我的餐點" }));
 
     expect(await screen.findByText("NT$77")).toBeVisible();
     expect(screen.getByTestId(`order-line-${savedLine.id}`)).toHaveAttribute("data-highlighted", "true");
@@ -253,7 +257,7 @@ describe("OrderTabs", () => {
     const removeLine = vi.fn().mockResolvedValue(undefined);
     render(<OrderTabs initialSnapshot={snapshot()} saveLine={vi.fn()} removeLine={removeLine} />);
 
-    const mineTab = screen.getByRole("tab", { name: "我的點餐" });
+    const mineTab = screen.getByRole("tab", { name: "我的餐點" });
     await user.click(mineTab);
     await user.click(screen.getByRole("button", { name: "編輯 珍珠奶茶" }));
     await user.click(screen.getByRole("button", { name: "移除此筆" }));
@@ -267,7 +271,7 @@ describe("OrderTabs", () => {
     const removeLine = vi.fn().mockRejectedValue(new Error("network"));
     render(<OrderTabs initialSnapshot={snapshot()} saveLine={vi.fn()} removeLine={removeLine} />);
 
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    await user.click(screen.getByRole("tab", { name: "我的餐點" }));
     await user.click(screen.getByRole("button", { name: "移除 珍珠奶茶" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("點餐移除失敗，請再試一次");
@@ -306,17 +310,19 @@ describe("OrderTabs", () => {
     await act(async () => {
       realtimeMocks.options?.onSnapshot(refreshed);
     });
-    expect(screen.getByText("我的點餐 3 份")).toBeVisible();
+    expect(screen.getByText("我的餐點 3 份")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    await user.click(screen.getByRole("tab", { name: "我的餐點" }));
     expect(screen.getByTestId("order-line-90000000-0000-4000-8000-000000000009"))
       .toHaveAttribute("data-highlighted", "true");
 
     await act(async () => {
       realtimeMocks.options?.onStatus("locked");
     });
-    expect(screen.getByText("無法同步：點餐已結束")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀",
+    );
   });
 
   it("treats locked sync status as read-only at every mutation entry", async () => {
@@ -339,9 +345,33 @@ describe("OrderTabs", () => {
 
     expect(screen.getByRole("button", { name: "自訂 珍珠奶茶" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "結束點餐" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "我的點餐" }));
+    await user.click(screen.getByRole("tab", { name: "我的餐點" }));
     expect(screen.queryByRole("button", { name: "編輯 珍珠奶茶" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "移除 珍珠奶茶" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a locked trusted snapshot read-only when the channel reports online", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    const lockedSnapshot = { ...snapshot(), status: "locked" as const };
+
+    render(
+      <OrderTabs
+        initialSnapshot={lockedSnapshot}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀",
+    );
+    expect(screen.getByRole("button", { name: "自訂 珍珠奶茶" }))
+      .toBeDisabled();
   });
 
   it("single-flights repeated online starts and aborts an unmounted initial connect", async () => {
@@ -402,7 +432,129 @@ describe("OrderTabs", () => {
       quantity: 1,
       expectedVersion: null,
     });
-    expect(screen.getByText("離線")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "目前離線，1 筆變更會在恢復連線後同步",
+    );
     expect(screen.queryByText("點餐儲存失敗，請再試一次")).not.toBeInTheDocument();
+  });
+
+  it("opens and focuses my order from the persistent dock", async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderTabs
+        initialSnapshot={snapshot()}
+        saveLine={vi.fn()}
+        removeLine={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "查看我的餐點，2 份，NT$144",
+      }),
+    );
+
+    expect(screen.getByRole("tab", { name: "我的餐點" }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "我的餐點" })).toHaveFocus();
+  });
+
+  it("clears the queued count only after a successful replay", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    const user = userEvent.setup();
+    const empty = snapshot();
+    empty.orderLines = empty.orderLines.filter(
+      (line) => line.participantId !== GUEST_ID,
+    );
+    render(
+      <OrderTabs
+        initialSnapshot={empty}
+        saveLine={vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "自訂 珍珠奶茶" }));
+    await user.click(screen.getByLabelText("大杯"));
+    await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
+    await screen.findByText("目前離線，1 筆變更會在恢復連線後同步");
+
+    realtimeMocks.replay.mockRejectedValueOnce(new Error("still offline"));
+    await expect(
+      realtimeMocks.options?.replay(snapshot()),
+    ).rejects.toThrow("still offline");
+    expect(screen.getByRole("status")).toHaveTextContent("1 筆變更");
+
+    realtimeMocks.replay.mockResolvedValueOnce({ replayed: [], discarded: 0 });
+    await act(async () => {
+      await realtimeMocks.options?.replay(snapshot());
+    });
+    expect(screen.getByRole("status")).not.toHaveTextContent("1 筆變更");
+  });
+
+  it("does not count a change when persisting it to the outbox fails", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    realtimeMocks.enqueue.mockImplementationOnce(() => {
+      throw new Error("storage unavailable");
+    });
+    const user = userEvent.setup();
+    const empty = snapshot();
+    empty.orderLines = empty.orderLines.filter(
+      (line) => line.participantId !== GUEST_ID,
+    );
+    render(
+      <OrderTabs
+        initialSnapshot={empty}
+        saveLine={vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "自訂 珍珠奶茶" }));
+    await user.click(screen.getByLabelText("大杯"));
+    await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
+
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByText(/1 筆變更/)).not.toBeInTheDocument();
+  });
+
+  it("explains that locked rooms are read-only and queued changes were not applied", async () => {
+    realtimeMocks.connect.mockImplementation(async (options) => {
+      realtimeMocks.options = options;
+      options.onStatus("online");
+      return realtimeMocks.disconnect;
+    });
+    const user = userEvent.setup();
+    const empty = snapshot();
+    empty.orderLines = empty.orderLines.filter(
+      (line) => line.participantId !== GUEST_ID,
+    );
+    render(
+      <OrderTabs
+        initialSnapshot={empty}
+        saveLine={vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))}
+        removeLine={vi.fn()}
+        enableRealtime
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "自訂 珍珠奶茶" }));
+    await user.click(screen.getByLabelText("大杯"));
+    await user.click(screen.getByRole("button", { name: "加入我的點餐" }));
+    await act(async () => realtimeMocks.options?.onStatus("locked"));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "點餐已結束，房間目前為唯讀，1 筆離線變更無法套用",
+    );
   });
 });

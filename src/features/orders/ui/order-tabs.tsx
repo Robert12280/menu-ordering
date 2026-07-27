@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import type { MenuItem } from "@/features/menu/domain/menu-snapshot";
 import {
@@ -21,9 +20,16 @@ import {
 } from "@/features/realtime/browser/room-channel";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
 import { RoomNotices } from "@/features/rooms/ui/room-notices";
+import { Tabs } from "@/ui/tabs";
 import { ItemCustomizer } from "./item-customizer";
+import { LockOrderDialog } from "./lock-order-dialog";
+import { MemberStrip } from "./member-strip";
 import { MenuBrowser } from "./menu-browser";
+import { OrderDock } from "./order-dock";
+import { OrderLine } from "./order-line";
+import { OrderRoomHeader } from "./order-room-header";
 import { OrderSummary } from "./order-summary";
+import { OrderSyncNotice } from "./order-sync-notice";
 
 type TabId = "menu" | "everyone" | "mine";
 
@@ -48,10 +54,10 @@ interface CustomizerTarget {
   origin: HTMLElement | null;
 }
 
-const tabs: { id: TabId; label: string }[] = [
-  { id: "menu", label: "菜單" },
-  { id: "everyone", label: "大家點了什麼" },
-  { id: "mine", label: "我的點餐" },
+const tabs: { value: TabId; label: string }[] = [
+  { value: "menu", label: "菜單" },
+  { value: "everyone", label: "大家點了" },
+  { value: "mine", label: "我的餐點" },
 ];
 
 function mutationId() {
@@ -79,18 +85,17 @@ export function OrderTabs({
   const [lockDialogOpen, setLockDialogOpen] = useState(false);
   const [lockPending, setLockPending] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
+  const [lockOrigin, setLockOrigin] = useState<HTMLButtonElement | null>(null);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
+  const [queuedCount, setQueuedCount] = useState(0);
   const [syncStatus, setSyncStatus] = useState<RoomSyncStatus | null>(
     enableRealtime ? "syncing" : null,
   );
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const snapshotRef = useRef(snapshot);
   const outboxRef = useRef<OrderOutbox | null>(null);
-  const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
-    menu: null,
-    everyone: null,
-    mine: null,
-  });
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const focusTabAfterCustomizerClose = useRef(false);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -201,7 +206,11 @@ export function OrderTabs({
           roomId: initialSnapshot.roomId,
           participantId: initialSnapshot.currentParticipantId,
           loadSnapshot,
-          replay: (latestSnapshot, signal) => outbox.replay(latestSnapshot, signal),
+          replay: async (latestSnapshot, signal) => {
+            const result = await outbox.replay(latestSnapshot, signal);
+            setQueuedCount(0);
+            return result;
+          },
           onSnapshot: applySnapshot,
           onPresence: (onlineParticipantIds) => {
             const online = new Set(onlineParticipantIds);
@@ -293,6 +302,7 @@ export function OrderTabs({
           navigator.onLine === false)
       ) {
         outboxRef.current.enqueue(input);
+        setQueuedCount((count) => count + 1);
         setSyncStatus("offline");
         setCustomizer(null);
         return;
@@ -328,7 +338,7 @@ export function OrderTabs({
   async function removeDirectly(line: OrderLineView) {
     try {
       await removeExisting(line);
-      tabRefs.current[selectedTab]?.focus();
+      selectTab(selectedTab, true);
     } catch {
       // removeExisting already exposes the recoverable failure in the UI.
     }
@@ -336,20 +346,12 @@ export function OrderTabs({
 
   function selectTab(tab: TabId, focus = false) {
     setSelectedTab(tab);
-    if (focus) tabRefs.current[tab]?.focus();
-  }
-
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: TabId) {
-    const index = tabs.findIndex((candidate) => candidate.id === tab);
-    let nextIndex: number | null = null;
-    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
-    if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
-    if (event.key === "Home") nextIndex = 0;
-    if (event.key === "End") nextIndex = tabs.length - 1;
-    if (nextIndex === null) return;
-    event.preventDefault();
-    const nextTab = tabs[nextIndex];
-    if (nextTab) selectTab(nextTab.id, true);
+    if (!focus) return;
+    const index = tabs.findIndex((candidate) => candidate.value === tab);
+    tabListRef.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      .item(index)
+      .focus();
   }
 
   function renderLine(line: OrderLineView, editable: boolean) {
@@ -363,25 +365,27 @@ export function OrderTabs({
       ),
     );
     return (
-      <li
+      <OrderLine
         key={line.id}
-        className={highlighted.has(line.id) ? "order-line is-updated" : "order-line"}
-        data-testid={`order-line-${line.id}`}
-        data-highlighted={highlighted.has(line.id) ? "true" : "false"}
-      >
-        <div>
-          <strong>{item.name}</strong>
-          {selectedNames.length > 0 ? <p>{selectedNames.join("、")}</p> : null}
-        </div>
-        <span>{line.quantity} 份</span>
-        <span>小計 NT${lineTotal(line).toLocaleString("zh-TW")}</span>
-        {editable && !readOnly ? (
-          <div className="order-line-actions">
-            <button type="button" disabled={pending} onClick={(event) => setCustomizer({ item, line, origin: event.currentTarget })}>編輯 {item.name}</button>
-            <button type="button" disabled={pending} onClick={() => void removeDirectly(line)}>移除 {item.name}</button>
-          </div>
-        ) : null}
-      </li>
+        lineId={line.id}
+        itemName={item.name}
+        optionNames={selectedNames}
+        quantity={line.quantity}
+        subtotalTwd={lineTotal(line)}
+        highlighted={highlighted.has(line.id)}
+        editable={editable && !readOnly}
+        pending={pending}
+        onEdit={
+          editable && !readOnly
+            ? (origin) => setCustomizer({ item, line, origin })
+            : undefined
+        }
+        onRemove={
+          editable && !readOnly
+            ? () => void removeDirectly(line)
+            : undefined
+        }
+      />
     );
   }
 
@@ -389,37 +393,20 @@ export function OrderTabs({
 
   return (
     <div className="ordering-room">
-      <header className="room-header">
-        <div>
-          <p className="eyebrow">協作點餐</p>
-          <h1>點餐房</h1>
-          <p>{snapshot.members.length} 位成員</p>
-        </div>
-        {currentMember?.role === "host" && !readOnly ? (
-          <button
-            type="button"
-            className="secondary-action"
-            onClick={() => {
-              setLockError(null);
-              setLockDialogOpen(true);
-            }}
-          >
-            結束點餐
-          </button>
-        ) : null}
-      </header>
+      <OrderRoomHeader
+        memberCount={snapshot.members.length}
+        canLock={currentMember?.role === "host" && !readOnly}
+        onOpenLock={(origin) => {
+          setLockError(null);
+          setLockOrigin(origin);
+          setLockDialogOpen(true);
+        }}
+      />
 
-      <ul className="member-strip" aria-label="房間成員">
-        {snapshot.members.map((member) => {
-          const current = member.id === snapshot.currentParticipantId;
-          return (
-            <li key={member.id} aria-current={current ? "true" : undefined}>
-              <span className={member.online ? "member-dot online" : "member-dot"} aria-hidden="true" />
-              <span>{member.nickname}{current ? "（你）" : ""}</span>
-            </li>
-          );
-        })}
-      </ul>
+      <MemberStrip
+        members={snapshot.members}
+        currentParticipantId={snapshot.currentParticipantId}
+      />
 
       {markNoticeRead ? (
         <RoomNotices
@@ -431,37 +418,30 @@ export function OrderTabs({
         />
       ) : null}
 
-      {syncStatus === "syncing" ? <p role="status" className="sync-status">同步中</p> : null}
-      {syncStatus === "offline" ? <p role="status" className="sync-status">離線</p> : null}
-      {syncStatus === "locked" ? (
-        <p role="status" className="sync-status sync-status-error">無法同步：點餐已結束</p>
-      ) : null}
+      <OrderSyncNotice
+        status={
+          snapshot.status === "locked" ? "locked" : syncStatus
+        }
+        queuedCount={queuedCount}
+      />
 
-      <div className="order-tab-list" role="tablist" aria-label="點餐檢視">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            ref={(node) => {
-              tabRefs.current[tab.id] = node;
-            }}
-            id={`tab-${tab.id}`}
-            aria-selected={selectedTab === tab.id}
-            aria-controls={`panel-${tab.id}`}
-            tabIndex={selectedTab === tab.id ? 0 : -1}
-            onClick={() => selectTab(tab.id)}
-            onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div ref={tabListRef} className="order-room-tabs">
+        <Tabs
+          label="點餐檢視"
+          value={selectedTab}
+          onValueChange={(tab) => selectTab(tab)}
+          items={tabs}
+        />
       </div>
 
       {error ? <p role="alert" className="mutation-error">{error}</p> : null}
-      {readOnly ? <p role="status" className="locked-message">點餐已結束，目前為唯讀</p> : null}
 
-      <section id={`panel-${selectedTab}`} role="tabpanel" aria-labelledby={`tab-${selectedTab}`} className="order-tab-panel">
+      <section
+        id={`panel-${selectedTab}`}
+        role="tabpanel"
+        aria-label={tabs.find((tab) => tab.value === selectedTab)?.label}
+        className="order-tab-panel"
+      >
         {selectedTab === "menu" ? (
           <MenuBrowser
             categories={snapshot.categories}
@@ -490,56 +470,49 @@ export function OrderTabs({
         ) : null}
       </section>
 
-      <div className="my-order-dock" aria-label="我的點餐總計">
-        <span>我的點餐 {myQuantity} 份</span>
-        <strong>NT${myAmount.toLocaleString("zh-TW")}</strong>
-      </div>
+      <OrderDock
+        quantity={myQuantity}
+        amountTwd={myAmount}
+        onOpenMine={() => selectTab("mine", true)}
+      />
 
       {customizer ? (
         <ItemCustomizer
           item={customizer.item}
           initialLine={customizer.line}
           originElement={customizer.origin}
-          fallbackFocusElementId={`tab-${selectedTab}`}
           disabled={pending || readOnly}
-          onClose={() => setCustomizer(null)}
+          onClose={() => {
+            setCustomizer(null);
+            if (focusTabAfterCustomizerClose.current) {
+              focusTabAfterCustomizerClose.current = false;
+              selectTab(selectedTab, true);
+            }
+          }}
           onSubmit={(selection) => persistLine(customizer.item, customizer.line, selection)}
-          onRemove={customizer.line ? () => removeExisting(customizer.line!) : undefined}
+          onRemove={
+            customizer.line
+              ? async () => {
+                  await removeExisting(customizer.line!);
+                  focusTabAfterCustomizerClose.current = true;
+                }
+              : undefined
+          }
         />
       ) : null}
 
-      {lockDialogOpen ? (
-        <div className="lock-dialog-backdrop">
-          <section
-            className="lock-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="lock-dialog-title"
-          >
-            <h2 id="lock-dialog-title">確認結束點餐</h2>
-            <p>結束後所有人的餐點都會鎖定，無法再新增或修改。</p>
-            {lockError ? <p role="alert">{lockError}</p> : null}
-            <div>
-              <button
-                type="button"
-                className="secondary-action"
-                disabled={lockPending}
-                onClick={() => setLockDialogOpen(false)}
-              >
-                返回檢查
-              </button>
-              <button
-                type="button"
-                className="danger-action"
-                disabled={lockPending || !lockRoom}
-                onClick={() => void confirmLock()}
-              >
-                {lockPending ? "結束中…" : "確認結束"}
-              </button>
-            </div>
-          </section>
-        </div>
-      ) : null}
+      <LockOrderDialog
+        open={lockDialogOpen}
+        pending={lockPending}
+        error={lockError}
+        confirmDisabled={!lockRoom}
+        originElement={lockOrigin}
+        onClose={() => {
+          setLockDialogOpen(false);
+          setLockOrigin(null);
+        }}
+        onConfirm={() => void confirmLock()}
+      />
     </div>
   );
 }

@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Button } from "@/ui/button";
+import { InlineNotice } from "@/ui/inline-notice";
 import type { RoomNoticeView } from "../domain/room-snapshot";
 
 interface RoomNoticesProps {
@@ -56,41 +58,45 @@ export function RoomNotices({
           const itemName = notice.itemName ?? "餐點";
           return (
             <li key={notice.id}>
-              <div>
-                <strong>{itemName}</strong>
-                {notice.kind === "price_changed" &&
-                notice.previousUnitPriceTwd !== undefined &&
-                notice.unitPriceTwd !== undefined &&
-                notice.unitPriceTwd !== null ? (
-                  <p>
-                    價格由 {twd(notice.previousUnitPriceTwd)} 調整為{" "}
-                    {twd(notice.unitPriceTwd)}
-                  </p>
-                ) : notice.kind === "order_cancelled" ? (
-                  <p>
-                    {notice.previousUnitPriceTwd === undefined
-                      ? "已從點餐中取消"
-                      : `金額由 ${twd(notice.previousUnitPriceTwd)} 調整為已取消`}
-                  </p>
-                ) : (
-                  <p>{notice.message}</p>
-                )}
-              </div>
-              {notice.affectedParticipantId === currentParticipantId ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={pendingId === notice.id}
-                    onClick={() => void markRead(notice.id)}
-                    aria-label={`將${itemName}通知標為已讀`}
-                  >
-                    {pendingId === notice.id ? "處理中" : "標為已讀"}
-                  </button>
-                  {errorId === notice.id ? (
-                    <p role="alert">無法標記通知，請重試</p>
-                  ) : null}
-                </>
-              ) : null}
+              <InlineNotice className="room-notice">
+                <div>
+                  <strong>{itemName}</strong>
+                  {notice.kind === "price_changed" &&
+                  notice.previousUnitPriceTwd !== undefined &&
+                  notice.unitPriceTwd !== undefined &&
+                  notice.unitPriceTwd !== null ? (
+                    <p>
+                      價格由 {twd(notice.previousUnitPriceTwd)} 調整為{" "}
+                      {twd(notice.unitPriceTwd)}
+                    </p>
+                  ) : notice.kind === "order_cancelled" ? (
+                    <p>
+                      {notice.previousUnitPriceTwd === undefined
+                        ? "已從點餐中取消"
+                        : `金額由 ${twd(notice.previousUnitPriceTwd)} 調整為已取消`}
+                    </p>
+                  ) : (
+                    <p>{notice.message}</p>
+                  )}
+                </div>
+                {notice.affectedParticipantId === currentParticipantId ? (
+                  <>
+                    <Button
+                      variant="text"
+                      pending={pendingId === notice.id}
+                      onClick={() => void markRead(notice.id)}
+                      aria-label={`將${itemName}通知標為已讀`}
+                    >
+                      {pendingId === notice.id ? "處理中" : "標為已讀"}
+                    </Button>
+                    {errorId === notice.id ? (
+                      <InlineNotice tone="danger">
+                        無法標記通知，請重試
+                      </InlineNotice>
+                    ) : null}
+                  </>
+                ) : null}
+              </InlineNotice>
             </li>
           );
         })}

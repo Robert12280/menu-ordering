@@ -70,6 +70,7 @@ describe("RoomNotices", () => {
     expect(screen.getByText("紅茶")).toBeVisible();
     expect(screen.getByText(/NT\$40/)).toBeVisible();
     expect(screen.getByText(/調整為已取消/)).toBeVisible();
+    expect(screen.getAllByRole("status")).toHaveLength(2);
     expect(screen.queryByText("他人的餐點")).not.toBeInTheDocument();
     expect(screen.queryByText("已讀餐點")).not.toBeInTheDocument();
   });

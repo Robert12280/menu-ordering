@@ -378,3 +378,134 @@
   }
 
 }
+
+.room-header > div,
+.room-notices,
+.room-notices ul,
+.lock-order-dialog {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.room-header > div > *,
+.room-notices h2,
+.room-notice p,
+.lock-order-dialog > p {
+  margin: 0;
+}
+
+.member-presence {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.order-room-tabs {
+  position: sticky;
+  z-index: var(--layer-sticky);
+  top: 0;
+  background: var(--color-bg);
+}
+
+.order-room-tabs .tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.order-room-tabs .tab {
+  min-width: 0;
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 0.125rem);
+}
+
+.order-room-tabs .tab[aria-selected="true"] {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+
+.sync-status {
+  margin: 0;
+}
+
+.sync-status-locked {
+  color: var(--color-danger);
+}
+
+.order-line-actions .button {
+  flex: 1 1 0;
+}
+
+.order-line-actions .button-secondary {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-surface);
+}
+
+.order-line-actions .button-danger {
+  border-color: var(--color-danger);
+  color: var(--color-on-danger);
+  background: var(--color-danger);
+}
+
+.ordering-room .my-order-dock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-3);
+}
+
+.ordering-room .my-order-dock .button {
+  padding-inline: var(--space-3);
+}
+
+.room-notices ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.room-notice > .inline-notice {
+  grid-column: 1 / -1;
+}
+
+.lock-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.lock-dialog-danger {
+  margin-inline-start: var(--space-3);
+}
+
+@media (max-width: 30rem) {
+  .ordering-room .my-order-dock {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ordering-room .my-order-dock .button {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .lock-dialog-actions > *,
+  .lock-dialog-danger .button {
+    width: 100%;
+  }
+
+  .lock-dialog-danger {
+    margin-inline-start: 0;
+  }
+}
