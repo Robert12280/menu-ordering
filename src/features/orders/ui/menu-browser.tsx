@@ -71,8 +71,11 @@ export function MenuBrowser({
                       <span className="menu-item-title">{item.name}</span>
                       {item.description ? <span className="menu-item-description">{item.description}</span> : null}
                       <span className="menu-item-meta">
-                        <strong>{item.optionGroups.length > 0 ? "起 " : ""}NT${startingPrice(item).toLocaleString("zh-TW")}</strong>
-                        <span>{roomQuantity > 0 ? `全桌 ${roomQuantity} 份` : "尚未有人點"}</span>
+                        <strong>起 NT${startingPrice(item).toLocaleString("zh-TW")}</strong>
+                        <span className="menu-item-count" aria-label={roomQuantity > 0 ? `全桌已點 ${roomQuantity} 份` : "全桌尚未點餐"}>
+                          <span aria-hidden="true">◉</span>
+                          {roomQuantity > 0 ? `全桌已點 ${roomQuantity} 份` : "全桌尚未點餐"}
+                        </span>
                       </span>
                     </button>
                   );

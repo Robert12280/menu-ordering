@@ -134,7 +134,7 @@ describe("OrderTabs", () => {
     expect(within(categoryNav).getByRole("link", { name: "點心" })).toBeVisible();
     const card = screen.getByRole("button", { name: "自訂 珍珠奶茶" });
     expect(card).toHaveTextContent("起 NT$70");
-    expect(card).toHaveTextContent("全桌 3 份");
+    expect(card).toHaveTextContent("全桌已點 3 份");
     expect(screen.getByText("小美（你）").closest("li")).toHaveAttribute("aria-current", "true");
     expect(screen.getByText("我的點餐 2 份")).toBeVisible();
     expect(screen.getByText("NT$144")).toBeVisible();

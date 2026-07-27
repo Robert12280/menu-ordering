@@ -234,6 +234,128 @@
   background: var(--color-surface);
 }
 
+.menu-browser {
+  min-width: 0;
+}
+
+.menu-browser .category-nav {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+
+.menu-item-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.bottom-sheet .item-customizer-content,
+.customizer-options,
+.option-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.customizer-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.customizer-header p {
+  margin: 0;
+}
+
+.bottom-sheet .icon-button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  font-size: 1.5rem;
+}
+
+.bottom-sheet fieldset {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.bottom-sheet legend {
+  padding-inline: var(--space-1);
+  font-weight: 800;
+}
+
+.bottom-sheet .option-list label {
+  display: flex;
+  min-height: 44px;
+  padding: var(--space-2) 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.bottom-sheet .option-list label > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bottom-sheet .option-list input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+
+.bottom-sheet .quantity-control,
+.bottom-sheet .quantity-control > div,
+.bottom-sheet footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.bottom-sheet .quantity-control button,
+.bottom-sheet .quantity-control input {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.bottom-sheet .quantity-control button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.bottom-sheet .quantity-control button:last-child {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.bottom-sheet .quantity-control input {
+  appearance: textfield;
+  border-inline: 0;
+}
+
+.bottom-sheet footer {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  flex-wrap: wrap;
+  padding: var(--space-3) 0 calc(var(--space-3) + env(safe-area-inset-bottom));
+  background: var(--color-surface);
+}
+
+.bottom-sheet footer > :is(p, strong) {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
 @media (min-width: 64rem) {
   .menu-review-editor > .tabs {
     display: none;

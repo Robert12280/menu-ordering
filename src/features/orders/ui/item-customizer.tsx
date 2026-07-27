@@ -1,17 +1,17 @@
 "use client";
 
 import {
-  useEffect,
   useMemo,
-  useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import type { MenuItem } from "@/features/menu/domain/menu-snapshot";
 import type {
   OrderLineView,
   SelectedOption,
 } from "@/features/orders/domain/order";
+import { BottomSheet } from "@/ui/bottom-sheet";
+import { Button } from "@/ui/button";
+import { InlineNotice } from "@/ui/inline-notice";
 
 interface CustomizerSelection {
   selectedOptions: SelectedOption[];
@@ -43,9 +43,6 @@ export function ItemCustomizer({
   onSubmit,
   onRemove,
 }: ItemCustomizerProps) {
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const focusReturnRef = useRef<HTMLElement | null>(originElement);
   const [selected, setSelected] = useState(() => selectedIds(initialLine));
   const [quantity, setQuantity] = useState(initialLine?.quantity ?? 1);
   const [pending, setPending] = useState(false);
@@ -77,52 +74,13 @@ export function ItemCustomizer({
     0,
   );
 
-  useEffect(() => {
-    focusReturnRef.current = originElement;
-    closeRef.current?.focus();
-    return () => {
-      const target = focusReturnRef.current?.isConnected
-        ? focusReturnRef.current
-        : fallbackFocusElementId
-          ? document.getElementById(fallbackFocusElementId)
-          : null;
-      target?.focus();
-    };
-  }, [fallbackFocusElementId, originElement]);
-
-  function close(returnFocusTo = originElement) {
-    const target = returnFocusTo?.isConnected
-      ? returnFocusTo
-      : fallbackFocusElementId
-        ? document.getElementById(fallbackFocusElementId)
-        : null;
-    focusReturnRef.current = target;
-    target?.focus();
+  function close(preferOrigin = true) {
+    if (preferOrigin && originElement?.isConnected) {
+      originElement.focus();
+    } else {
+      document.getElementById(fallbackFocusElementId ?? "")?.focus();
+    }
     onClose();
-  }
-
-  function trapFocus(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      sheetRef.current?.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
   }
 
   function choose(groupId: string, optionId: string | null, single: boolean) {
@@ -172,7 +130,7 @@ export function ItemCustomizer({
     setError(null);
     try {
       await onRemove();
-      close(null);
+      close(false);
     } catch {
       setError("移除失敗，請再試一次");
     } finally {
@@ -181,24 +139,20 @@ export function ItemCustomizer({
   }
 
   return (
-    <div className="order-sheet-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) close();
-    }}>
-      <div
-        ref={sheetRef}
-        className="item-customizer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`customizer-${item.id}`}
-        onKeyDown={trapFocus}
-      >
-        <header>
+    <BottomSheet
+      open
+      title={`自訂${item.name}`}
+      originElement={originElement}
+      fallbackFocusElementId={fallbackFocusElementId}
+      onClose={close}
+    >
+      <div className="item-customizer-content">
+        <header className="customizer-header">
           <div>
             <p className="eyebrow">自訂品項</p>
-            <h2 id={`customizer-${item.id}`}>自訂{item.name}</h2>
             {item.description ? <p>{item.description}</p> : null}
           </div>
-          <button ref={closeRef} type="button" className="icon-button" aria-label="關閉" onClick={() => close()}>×</button>
+          <Button variant="text" className="icon-button" aria-label="關閉" onClick={() => close()}>×</Button>
         </header>
 
         <div className="customizer-options">
@@ -276,17 +230,18 @@ export function ItemCustomizer({
           </div>
         </div>
 
-        {error ? <p role="alert" className="mutation-error">{error}</p> : null}
+        {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
         <footer>
           <p>單價 NT${unitPrice.toLocaleString("zh-TW")}</p>
+          <strong aria-live="polite">本次小計 NT${(unitPrice * quantity).toLocaleString("zh-TW")}</strong>
           {initialLine && onRemove ? (
-            <button type="button" className="danger-action" disabled={disabled || pending} onClick={() => void remove()}>移除此筆</button>
+            <Button variant="danger" disabled={disabled || pending} onClick={() => void remove()}>移除此筆</Button>
           ) : null}
-          <button type="button" className="primary-action" disabled={disabled || pending || !requirementsPass} onClick={() => void submit()}>
+          <Button pending={pending} disabled={disabled || !requirementsPass} onClick={() => void submit()}>
             {pending ? "儲存中…" : initialLine ? "更新我的點餐" : "加入我的點餐"}
-          </button>
+          </Button>
         </footer>
       </div>
-    </div>
+    </BottomSheet>
   );
 }

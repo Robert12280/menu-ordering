@@ -67,7 +67,10 @@ describe("ItemCustomizer", () => {
     await user.click(screen.getByLabelText("大杯"));
     await user.click(screen.getByLabelText("珍珠"));
 
+    expect(screen.getByRole("dialog", { name: "自訂招牌奶茶" }))
+      .toHaveClass("bottom-sheet");
     expect(screen.getByText("單價 NT$85")).toBeVisible();
+    expect(screen.getByText("本次小計 NT$85")).toBeVisible();
     await user.click(screen.getByLabelText("中杯"));
     expect(screen.getByText("單價 NT$70")).toBeVisible();
     await user.click(screen.getByLabelText("大杯"));
