@@ -57,6 +57,29 @@ async function expectMinimumTarget(locator: Locator) {
   expect(box!.height).toBeGreaterThanOrEqual(44);
 }
 
+async function expectContentAboveBar(content: Locator, bar: Locator) {
+  await content.scrollIntoViewIfNeeded();
+  await expect(content).toBeInViewport();
+  const [contentBox, barBox] = await Promise.all([
+    content.boundingBox(),
+    bar.boundingBox(),
+  ]);
+  expect(contentBox).not.toBeNull();
+  expect(barBox).not.toBeNull();
+  expect(contentBox!.y + contentBox!.height).toBeLessThanOrEqual(barBox!.y);
+}
+
+function cssDurationMs(value: string) {
+  return Math.max(
+    ...value.split(",").map((duration) => {
+      const normalized = duration.trim();
+      return normalized.endsWith("ms")
+        ? Number.parseFloat(normalized)
+        : Number.parseFloat(normalized) * 1_000;
+    }),
+  );
+}
+
 test.describe("adaptive theme and motion preferences", () => {
   test.use({ colorScheme: "dark" });
 
@@ -73,6 +96,22 @@ test.describe("adaptive theme and motion preferences", () => {
         () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       ),
     ).toBe(true);
+    const motionStyles = await page
+      .getByRole("link", { name: "建立點餐房" })
+      .evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          animationDuration: style.animationDuration,
+          transitionDuration: style.transitionDuration,
+        };
+      });
+    for (const duration of [
+      motionStyles.animationDuration,
+      motionStyles.transitionDuration,
+    ]) {
+      expect(cssDurationMs(duration)).toBeGreaterThan(0);
+      expect(cssDurationMs(duration)).toBeLessThanOrEqual(0.01);
+    }
     await page.keyboard.press("Tab");
     await expect(page.locator(":focus-visible")).toBeVisible();
     await expectNoPageOverflow(page);
@@ -137,6 +176,9 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await tabTo(page, uploadLink);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/rooms\/new$/u);
+  await expect(
+    page.getByRole("heading", { name: "上傳菜單照片" }),
+  ).toBeVisible();
   await expectNoPageOverflow(page);
 
   const fileInput = page.getByLabel("選擇菜單圖片");
@@ -151,8 +193,9 @@ test("keyboard-only host journey remains accessible from upload through lock", a
 
   const progress = page.getByRole("region", { name: "菜單辨識進度" });
   const uploadError = page.locator("form.menu-upload-form").getByRole("alert");
+  const firstRecognitionPage = progress.getByTestId("recognition-page-1");
   const uploadOutcome = await Promise.race([
-    progress.waitFor({ state: "visible" }).then(() => "progress"),
+    firstRecognitionPage.waitFor({ state: "visible" }).then(() => "progress"),
     uploadError.waitFor({ state: "visible" }).then(() => "error"),
   ]);
   expect(
@@ -185,13 +228,12 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   ).toBeVisible({ timeout: 30_000 });
   await expectNoPageOverflow(page);
 
-  const lastReviewItem = page.getByTestId("menu-category").last();
-  await lastReviewItem.scrollIntoViewIfNeeded();
-  await expect(lastReviewItem).toBeInViewport();
+  const lastReviewItem = page.locator(".menu-editor-items > li").last();
   const reviewActions = page.getByRole("complementary", {
     name: "儲存與發布",
   });
   await expect(reviewActions).toHaveCSS("position", "sticky");
+  await expectContentAboveBar(lastReviewItem, reviewActions);
   expect(
     await reviewActions.evaluate((element) =>
       Number.parseFloat(getComputedStyle(element).paddingBottom),
@@ -233,10 +275,9 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await expectNoPageOverflow(page);
 
   const lastMenuItem = page.locator(".menu-item-card").last();
-  await lastMenuItem.scrollIntoViewIfNeeded();
-  await expect(lastMenuItem).toBeInViewport();
   const orderDock = page.getByLabel("我的餐點總計");
   await expect(orderDock).toHaveCSS("position", "fixed");
+  await expectContentAboveBar(lastMenuItem, orderDock);
   expect(
     await orderDock.evaluate((element) =>
       Number.parseFloat(getComputedStyle(element).paddingBottom),
