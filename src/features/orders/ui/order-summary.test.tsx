@@ -134,6 +134,31 @@ describe("order summary", () => {
     expect(screen.getByText("總計 NT$320")).toBeVisible();
   });
 
+  it("presents the grand total and item prices as the primary settlement information", () => {
+    const settlementSnapshot = snapshot();
+    settlementSnapshot.orderLines = [
+      {
+        ...settlementSnapshot.orderLines[0]!,
+        quantity: 2,
+        unitPriceTwd: 72,
+      },
+      {
+        ...settlementSnapshot.orderLines[1]!,
+        unitPriceTwd: 70,
+      },
+    ];
+
+    render(<OrderSummary snapshot={settlementSnapshot} />);
+
+    expect(screen.getByRole("heading", { name: "點餐結算" })).toBeVisible();
+    expect(screen.getByText("總計 NT$214")).toHaveClass("summary-grand-total");
+    expect(screen.getByRole("tab", { name: "依品項" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("NT$144")).toHaveClass("tabular-nums");
+  });
+
   it("uses roving focus and supports all standard horizontal tab keys", async () => {
     const user = userEvent.setup();
     render(<OrderSummary snapshot={snapshot()} />);

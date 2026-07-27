@@ -1,8 +1,10 @@
 "use client";
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { canonicalizeOptions } from "@/features/orders/domain/order";
 import type { RoomSnapshot } from "@/features/rooms/domain/room-snapshot";
+import { EmptyState } from "@/ui/empty-state";
+import { Tabs } from "@/ui/tabs";
 
 interface SummaryLine {
   itemId: string;
@@ -117,34 +119,12 @@ export function buildOrderSummary(snapshot: RoomSnapshot): OrderSummaryView {
 
 export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
   type SummaryTab = "item" | "participant";
-  const tabs: SummaryTab[] = ["item", "participant"];
   const [selectedTab, setSelectedTab] = useState<SummaryTab>("item");
-  const tabRefs = useRef<Record<SummaryTab, HTMLButtonElement | null>>({
-    item: null,
-    participant: null,
-  });
   const summary = buildOrderSummary(snapshot);
-
-  function selectTab(tab: SummaryTab, focus = false) {
-    setSelectedTab(tab);
-    if (focus) tabRefs.current[tab]?.focus();
-  }
-
-  function handleTabKeyDown(
-    event: KeyboardEvent<HTMLButtonElement>,
-    tab: SummaryTab,
-  ) {
-    const index = tabs.indexOf(tab);
-    let nextIndex: number | null = null;
-    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
-    if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
-    if (event.key === "Home") nextIndex = 0;
-    if (event.key === "End") nextIndex = tabs.length - 1;
-    if (nextIndex === null) return;
-    event.preventDefault();
-    const nextTab = tabs[nextIndex];
-    if (nextTab) selectTab(nextTab, true);
-  }
+  const tabs = [
+    { value: "item", label: "依品項", tabId: "summary-tab-item", panelId: "summary-panel-item" },
+    { value: "participant", label: "依參與者", tabId: "summary-tab-participant", panelId: "summary-panel-participant" },
+  ] as const;
 
   return (
     <section className="order-summary" aria-labelledby="order-summary-title">
@@ -153,37 +133,10 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
           <p className="eyebrow">點餐已結束</p>
           <h1 id="order-summary-title">點餐結算</h1>
         </div>
-        <strong>總計 {formatTwd(summary.grandTotalTwd)}</strong>
+        <strong className="summary-grand-total tabular-nums">總計 {formatTwd(summary.grandTotalTwd)}</strong>
       </header>
 
-      <div className="summary-tabs" role="tablist" aria-label="結算方式">
-        <button
-          type="button"
-          role="tab"
-          id="summary-tab-item"
-          ref={(node) => { tabRefs.current.item = node; }}
-          aria-controls="summary-panel-item"
-          aria-selected={selectedTab === "item"}
-          tabIndex={selectedTab === "item" ? 0 : -1}
-          onClick={() => selectTab("item")}
-          onKeyDown={(event) => handleTabKeyDown(event, "item")}
-        >
-          依品項
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="summary-tab-participant"
-          ref={(node) => { tabRefs.current.participant = node; }}
-          aria-controls="summary-panel-participant"
-          aria-selected={selectedTab === "participant"}
-          tabIndex={selectedTab === "participant" ? 0 : -1}
-          onClick={() => selectTab("participant")}
-          onKeyDown={(event) => handleTabKeyDown(event, "participant")}
-        >
-          依參與者
-        </button>
-      </div>
+      <Tabs label="結算方式" value={selectedTab} items={tabs} onValueChange={setSelectedTab} />
 
       {selectedTab === "item" ? (
         <div id="summary-panel-item" role="tabpanel" aria-labelledby="summary-tab-item">
@@ -196,20 +149,26 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
                       <h2>{row.itemName}</h2>
                       {row.optionNames.length > 0 ? <p>{row.optionNames.join("、")}</p> : null}
                     </div>
-                    <strong>{row.quantity} 份 · {formatTwd(row.subtotalTwd)}</strong>
+                    <strong className="tabular-nums">
+                      {row.quantity} 份 · {formatTwd(row.subtotalTwd)}
+                    </strong>
                   </div>
                   <ul className="summary-attribution">
                     {row.participants.map((participant) => (
                       <li key={participant.participantId}>
-                        <span>{participant.nickname} {participant.quantity} 份</span>
-                        <span>{formatTwd(participant.subtotalTwd)}</span>
+                        <span className="tabular-nums">{participant.nickname} {participant.quantity} 份</span>
+                        <span className="tabular-nums">{formatTwd(participant.subtotalTwd)}</span>
                       </li>
                     ))}
                   </ul>
                 </li>
               ))}
             </ul>
-          ) : <p className="empty-state">沒有點餐內容</p>}
+          ) : (
+            <EmptyState title="這個房間沒有點餐內容">
+              點餐已結束，因此目前沒有需要結算的項目。
+            </EmptyState>
+          )}
         </div>
       ) : (
         <div id="summary-panel-participant" role="tabpanel" aria-labelledby="summary-tab-participant">
@@ -218,13 +177,13 @@ export function OrderSummary({ snapshot }: { snapshot: RoomSnapshot }) {
               <li key={participant.participantId}>
                 <div className="summary-row-heading">
                   <h2>{participant.nickname}</h2>
-                  <strong>{formatTwd(participant.totalTwd)}</strong>
+                  <strong className="tabular-nums">{formatTwd(participant.totalTwd)}</strong>
                 </div>
                 <ul className="summary-attribution">
                   {participant.lines.map((line, index) => (
                     <li key={`${line.itemId}:${line.optionNames.join("|")}:${index}`}>
-                      <span>{line.itemName}{line.optionNames.length > 0 ? `（${line.optionNames.join("、")}）` : ""} × {line.quantity}</span>
-                      <span>{formatTwd(line.subtotalTwd)}</span>
+                      <span className="tabular-nums">{line.itemName}{line.optionNames.length > 0 ? `（${line.optionNames.join("、")}）` : ""} × {line.quantity}</span>
+                      <span className="tabular-nums">{formatTwd(line.subtotalTwd)}</span>
                     </li>
                   ))}
                 </ul>

@@ -21,7 +21,7 @@ export default async function SummaryPage({ params }: SummaryPageProps) {
   if (snapshot.status !== "locked") notFound();
 
   return (
-    <main className="summary-page-shell">
+    <main className="app-page summary-page">
       <OrderSummary snapshot={snapshot} />
     </main>
   );
