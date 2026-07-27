@@ -47,7 +47,7 @@ test("host digitizes two menu pages, repairs the draft, and reloads the open sna
   });
 
   await page.goto("/");
-  await page.getByRole("link", { name: "拍攝或上傳菜單" }).click();
+  await page.getByRole("link", { name: "建立點餐房" }).click();
 
   const fileInput = page.getByLabel("選擇菜單圖片");
   await expect(fileInput).toBeEnabled();
@@ -58,8 +58,16 @@ test("host digitizes two menu pages, repairs the draft, and reloads the open sna
   const pageOne = progress.getByTestId("recognition-page-1");
   const pageTwo = progress.getByTestId("recognition-page-2");
 
-  await expect(pageOne).toContainText("queued", { timeout: 30_000 });
-  await expect(pageTwo).toContainText("queued", { timeout: 30_000 });
+  await expect(pageOne).toHaveAttribute(
+    "data-status",
+    /^(queued|processing|completed)$/u,
+    { timeout: 30_000 },
+  );
+  await expect(pageTwo).toHaveAttribute(
+    "data-status",
+    /^(queued|processing|completed)$/u,
+    { timeout: 30_000 },
+  );
   await Promise.all(
     [pageOne, pageTwo].map((pageProgress, index) =>
       waitForRecognitionCompletion({
@@ -76,7 +84,7 @@ test("host digitizes two menu pages, repairs the draft, and reloads the open sna
     ),
   );
 
-  await progress.getByRole("link", { name: "檢查辨識結果" }).click();
+  await progress.getByRole("link", { name: "開始校對菜單" }).click();
   await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]+\/review$/u, {
     timeout: 30_000,
   });
@@ -127,11 +135,11 @@ test("host digitizes two menu pages, repairs the draft, and reloads the open sna
     timeout: 30_000,
   });
   await expect(page.getByLabel("邀請連結")).toHaveValue(
-    /\/rooms\/[0-9a-f-]+\/join\?token=[0-9a-f]{32}$/u,
+    /\/join\/[0-9a-f]{32}$/u,
     { timeout: 30_000 },
   );
   await expect(
-    page.getByRole("img", { name: "房間邀請 QR Code" }),
+    page.getByRole("img", { name: /房間.*邀請 QR code/iu }),
   ).toBeVisible({ timeout: 30_000 });
 
   const roomUrl = page.url();

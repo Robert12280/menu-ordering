@@ -124,7 +124,7 @@ async function joinGuest(
   await page.getByRole("button", { name: "加入房間" }).click();
   await expect(page.getByText("加入成功，正在前往房間…")).toBeVisible();
   await expect.poll(async () => (await context.cookies()).length).toBeGreaterThan(0);
-  await page.goto(`/rooms/${roomId}`);
+  await expect(page).toHaveURL(`/rooms/${roomId}`, { timeout: 30_000 });
   await expect(page.getByText(`${nickname}（你）`)).toBeVisible();
   await expect(page.getByText("同步中", { exact: true })).toHaveCount(0);
   return page;
@@ -182,7 +182,10 @@ test("four participants receive live orders, menu correction, and lock before re
   try {
     await host.goto("/");
     const created = await host.evaluate(async () => {
-      const response = await fetch("/api/rooms", { method: "POST" });
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+      });
       return { status: response.status, body: await response.json() as { roomId?: string } };
     });
     expect(created.status).toBe(201);
@@ -193,6 +196,32 @@ test("four participants receive live orders, menu correction, and lock before re
     await host.goto(`/rooms/${roomId}`);
     await expect(host.getByText("Host（你）")).toBeVisible();
     await expect(host.getByText("同步中", { exact: true })).toHaveCount(0);
+
+    const menuTab = host.getByRole("tab", { name: "菜單" });
+    const everyoneTab = host.getByRole("tab", { name: "大家點了" });
+    const mineTab = host.getByRole("tab", { name: "我的餐點" });
+    await menuTab.focus();
+    await host.keyboard.press("ArrowRight");
+    await expect(everyoneTab).toBeFocused();
+    await expect(everyoneTab).toHaveAttribute("aria-selected", "true");
+    await host.keyboard.press("End");
+    await expect(mineTab).toBeFocused();
+    await expect(mineTab).toHaveAttribute("aria-selected", "true");
+    await host.keyboard.press("Home");
+    await expect(menuTab).toBeFocused();
+    await expect(menuTab).toHaveAttribute("aria-selected", "true");
+
+    const itemTrigger = host.getByRole("button", { name: "自訂 紅茶" });
+    await itemTrigger.click();
+    await expect(host.getByRole("dialog", { name: "自訂紅茶" })).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(itemTrigger).toBeFocused();
+
+    const lockTrigger = host.getByRole("button", { name: "結束點餐" });
+    await lockTrigger.click();
+    await expect(host.getByRole("dialog", { name: "確認結束點餐" })).toBeVisible();
+    await host.keyboard.press("Escape");
+    await expect(lockTrigger).toBeFocused();
 
     const alice = await joinGuest(guestContexts[0]!, roomId, code, "小美");
     await expect(host.getByRole("list", { name: "房間成員" }).getByText("小美")).toBeVisible();
@@ -208,7 +237,7 @@ test("four participants receive live orders, menu correction, and lock before re
     await addOrder(bob, "小杯", 1);
 
     for (const participantPage of [host, alice, bob, carol]) {
-      await participantPage.getByRole("tab", { name: "大家點了什麼" }).click();
+      await participantPage.getByRole("tab", { name: "大家點了" }).click();
       for (const nickname of ["Host", "小美", "阿明", "佳佳"]) {
         await expect(participantPage.getByRole("heading", { name: nickname })).toBeVisible();
       }
@@ -249,12 +278,12 @@ test("four participants receive live orders, menu correction, and lock before re
     });
     expect(correction.status).toBe(200);
 
-    await alice.getByRole("tab", { name: "我的點餐" }).click();
+    await alice.getByRole("tab", { name: "我的餐點" }).click();
     await expect(alice.getByText("小計 NT$150")).toBeVisible();
     await expect(alice.getByText(/價格由 NT\$70 調整為 NT\$75/u)).toBeVisible();
-    await host.getByRole("tab", { name: "我的點餐" }).click();
+    await host.getByRole("tab", { name: "我的餐點" }).click();
     await expect(host.getByText("小計 NT$75")).toBeVisible();
-    await bob.getByRole("tab", { name: "我的點餐" }).click();
+    await bob.getByRole("tab", { name: "我的餐點" }).click();
     await expect(bob.getByText("小計 NT$65")).toBeVisible();
     await carol.getByRole("tab", { name: "菜單" }).click();
     await expect(carol.getByText("起 NT$65", { exact: true })).toBeVisible();
@@ -263,13 +292,15 @@ test("four participants receive live orders, menu correction, and lock before re
     await carol.getByRole("radio", { name: "大杯" }).check();
     await guestContexts[2]!.setOffline(true);
     await carol.getByRole("button", { name: "加入我的點餐" }).click();
-    await expect(carol.getByText("離線")).toBeVisible();
+    await expect(
+      carol.getByRole("status").filter({ hasText: "目前離線" }),
+    ).toBeVisible();
     await expect.poll(() => carol.evaluate((id) => {
       const key = Object.keys(localStorage).find((candidate) => candidate.startsWith(`order-outbox:${id}:`));
       return key ? JSON.parse(localStorage.getItem(key) ?? "{}").entries?.length : 0;
     }, roomId)).toBe(1);
 
-    await bob.getByRole("tab", { name: "我的點餐" }).click();
+    await bob.getByRole("tab", { name: "我的餐點" }).click();
     await bob.getByRole("button", { name: "編輯 紅茶" }).click();
     await bob.getByRole("button", { name: "增加數量" }).click();
     let releaseLateWrite!: () => void;
@@ -290,8 +321,12 @@ test("four participants receive live orders, menu correction, and lock before re
     await expect(host.getByRole("dialog", { name: "確認結束點餐" })).toBeVisible();
     await host.getByRole("button", { name: "確認結束" }).click();
     await expect(host).toHaveURL(`/rooms/${roomId}/summary`);
-    await expect(alice.getByText("點餐已結束，目前為唯讀")).toBeVisible();
-    await expect(bob.getByText("點餐已結束，目前為唯讀")).toBeVisible();
+    await expect(
+      alice.getByRole("status").filter({ hasText: "點餐已結束，房間目前為唯讀" }),
+    ).toBeVisible();
+    await expect(
+      bob.getByRole("status").filter({ hasText: "點餐已結束，房間目前為唯讀" }),
+    ).toBeVisible();
     releaseLateWrite();
     await lateWrite;
     await expect(
@@ -300,7 +335,9 @@ test("four participants receive live orders, menu correction, and lock before re
 
     await guestContexts[2]!.setOffline(false);
     await carol.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(carol.getByText("無法同步：點餐已結束")).toBeVisible();
+    await expect(
+      carol.getByRole("status").filter({ hasText: "離線變更無法套用" }),
+    ).toBeVisible();
     await expect.poll(() => carol.evaluate((id) => {
       const key = Object.keys(localStorage).find((candidate) => candidate.startsWith(`order-outbox:${id}:`));
       return key ? JSON.parse(localStorage.getItem(key) ?? "{}").entries?.length ?? 0 : 0;

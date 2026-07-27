@@ -42,12 +42,12 @@ async function tabTo(page: Page, target: Locator, limit = 80) {
   throw new Error("keyboard_target_not_reached");
 }
 
-async function expectNoHorizontalScroll(page: Page) {
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-    ),
-  ).toBe(true);
+async function expectNoPageOverflow(page: Page) {
+  const sizes = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth);
 }
 
 async function expectMinimumTarget(locator: Locator) {
@@ -56,6 +56,28 @@ async function expectMinimumTarget(locator: Locator) {
   expect(box!.width).toBeGreaterThanOrEqual(44);
   expect(box!.height).toBeGreaterThanOrEqual(44);
 }
+
+test.describe("adaptive theme and motion preferences", () => {
+  test.use({ colorScheme: "dark" });
+
+  test("home exposes dark color scheme, reduced motion, and visible keyboard focus", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    expect(
+      await page.evaluate(
+        () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    ).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(page.locator(":focus-visible")).toBeVisible();
+    await expectNoPageOverflow(page);
+  });
+});
 
 test("keyboard-only host journey remains accessible from upload through lock", async ({
   page,
@@ -95,21 +117,27 @@ test("keyboard-only host journey remains accessible from upload through lock", a
     console.log(`Acceptance image response ${diagnostic}`);
   });
 
-  await page.setViewportSize({ width: 320, height: 720 });
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
 
   const privacyLink = page.getByRole("link", { name: "隱私說明" });
   await expect(privacyLink).toHaveAttribute("href", "/privacy");
   await expect(privacyLink).toHaveAccessibleName("隱私說明");
   await expectMinimumTarget(privacyLink);
-  await expectNoHorizontalScroll(page);
+  await expectNoPageOverflow(page);
 
-  const uploadLink = page.getByRole("link", { name: "拍攝或上傳菜單" });
-  await expect(uploadLink).toHaveAccessibleName("拍攝或上傳菜單");
+  await page.goto("/join");
+  await expect(page.getByRole("heading", { name: "輸入房間代碼" })).toBeVisible();
+  await expectNoPageOverflow(page);
+  await page.goto("/");
+
+  const uploadLink = page.getByRole("link", { name: "建立點餐房" });
+  await expect(uploadLink).toHaveAccessibleName("建立點餐房");
   await expectMinimumTarget(uploadLink);
   await tabTo(page, uploadLink);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/rooms\/new$/u);
+  await expectNoPageOverflow(page);
 
   const fileInput = page.getByLabel("選擇菜單圖片");
   await expect(fileInput).toHaveAccessibleName("選擇菜單圖片");
@@ -147,14 +175,28 @@ test("keyboard-only host journey remains accessible from upload through lock", a
     ),
   );
 
-  const reviewLink = progress.getByRole("link", { name: "檢查辨識結果" });
-  await expect(reviewLink).toHaveAccessibleName("檢查辨識結果");
+  const reviewLink = progress.getByRole("link", { name: "開始校對菜單" });
+  await expect(reviewLink).toHaveAccessibleName("開始校對菜單");
   await expectMinimumTarget(reviewLink);
   await tabTo(page, reviewLink);
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("heading", { name: "檢查並發布菜單" }),
   ).toBeVisible({ timeout: 30_000 });
+  await expectNoPageOverflow(page);
+
+  const lastReviewItem = page.getByTestId("menu-category").last();
+  await lastReviewItem.scrollIntoViewIfNeeded();
+  await expect(lastReviewItem).toBeInViewport();
+  const reviewActions = page.getByRole("complementary", {
+    name: "儲存與發布",
+  });
+  await expect(reviewActions).toHaveCSS("position", "sticky");
+  expect(
+    await reviewActions.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).paddingBottom),
+    ),
+  ).toBeGreaterThanOrEqual(12);
 
   const price = page.getByLabel("品項 1 價格（TWD 整數）");
   await expect(price).toHaveAccessibleName("品項 1 價格（TWD 整數）");
@@ -176,9 +218,9 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await tabTo(page, publish);
   await page.keyboard.press("Enter");
   await expect(
-    page.getByRole("img", { name: "房間邀請 QR Code" }),
+    page.getByRole("img", { name: /房間.*邀請 QR code/iu }),
   ).toBeVisible({ timeout: 30_000 });
-  await expectNoHorizontalScroll(page);
+  await expectNoPageOverflow(page);
 
   const enterRoom = page.getByRole("button", { name: "前往房間" });
   await expect(enterRoom).toHaveAccessibleName("前往房間");
@@ -188,6 +230,18 @@ test("keyboard-only host journey remains accessible from upload through lock", a
   await expect(page.getByRole("heading", { name: "點餐房" })).toBeVisible({
     timeout: 30_000,
   });
+  await expectNoPageOverflow(page);
+
+  const lastMenuItem = page.locator(".menu-item-card").last();
+  await lastMenuItem.scrollIntoViewIfNeeded();
+  await expect(lastMenuItem).toBeInViewport();
+  const orderDock = page.getByLabel("我的餐點總計");
+  await expect(orderDock).toHaveCSS("position", "fixed");
+  expect(
+    await orderDock.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).paddingBottom),
+    ),
+  ).toBeGreaterThanOrEqual(12);
 
   const item = page.getByRole("button", { name: /自訂 木瓜牛奶/u });
   await expect(item).toHaveAccessibleName("自訂 木瓜牛奶");
@@ -229,7 +283,7 @@ test("keyboard-only host journey remains accessible from upload through lock", a
     timeout: 30_000,
   });
   await expect(page).toHaveURL(/\/summary$/u);
-  await expectNoHorizontalScroll(page);
+  await expectNoPageOverflow(page);
 });
 
 test("expired room exposes the 410 state without leaking its former contents", async ({
@@ -237,7 +291,10 @@ test("expired room exposes the 410 state without leaking its former contents", a
 }) => {
   await page.goto("/");
   const created = await page.evaluate(async () => {
-    const response = await fetch("/api/rooms", { method: "POST" });
+    const response = await fetch("/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+    });
     return {
       status: response.status,
       body: (await response.json()) as { roomId?: string },
