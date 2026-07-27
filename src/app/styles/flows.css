@@ -1,0 +1,50 @@
+.app-page {
+  width: min(100% - 2rem, 72rem);
+  margin: 0 auto;
+  padding: 2rem 0 3rem;
+}
+
+.narrow-page {
+  max-width: 44rem;
+}
+
+.hero-card,
+.owned-rooms,
+.join-room-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.hero-card {
+  padding: clamp(1.5rem, 5vw, 3rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.owned-rooms {
+  margin-top: 2rem;
+}
+
+.owned-rooms ul {
+  display: grid;
+  gap: .75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.owned-rooms li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}

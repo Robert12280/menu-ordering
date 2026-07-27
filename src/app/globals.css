@@ -1,6 +1,7 @@
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/primitives.css";
+@import "./styles/flows.css";
 
 /* Legacy feature styles remain here until their owning product flows migrate. */
 :root {

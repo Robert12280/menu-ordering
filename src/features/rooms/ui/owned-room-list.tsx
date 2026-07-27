@@ -3,6 +3,8 @@ import {
   OWNED_ROOM_STATUS_LABELS,
   type OwnedRoomSummary,
 } from "@/features/rooms/domain/owned-room";
+import { EmptyState } from "@/ui/empty-state";
+import { InlineNotice } from "@/ui/inline-notice";
 
 const createdAtFormatter = new Intl.DateTimeFormat("zh-TW", {
   dateStyle: "medium",
@@ -18,12 +20,12 @@ export function OwnedRoomList({
   unavailable: boolean;
 }) {
   return (
-    <section className="owned-rooms" aria-labelledby="owned-rooms-title">
-      <h2 id="owned-rooms-title">我的房間</h2>
+    <section className="owned-rooms" aria-labelledby="recent-rooms-title">
+      <h2 id="recent-rooms-title">最近的點餐房</h2>
       {unavailable ? (
-        <p role="alert">目前無法載入你的房間，請稍後再試。</p>
+        <InlineNotice tone="danger">目前無法載入你的房間，請稍後再試。</InlineNotice>
       ) : rooms.length === 0 ? (
-        <p>你還沒有建立可返回的房間。</p>
+        <EmptyState title="還沒有最近的點餐房">你還沒有建立可返回的房間。</EmptyState>
       ) : (
         <ul>
           {rooms.map((room) => (

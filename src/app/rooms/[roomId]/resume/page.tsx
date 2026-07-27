@@ -5,6 +5,7 @@ import {
   getOwnedRoom,
   OwnedRoomAccessError,
 } from "@/features/rooms/server/owned-rooms";
+import { ButtonLink } from "@/ui/button";
 
 interface ResumeRoomPageProps {
   params: Promise<{ roomId: string }>;
@@ -12,10 +13,11 @@ interface ResumeRoomPageProps {
 
 function ExpiredRoom() {
   return (
-    <main className="page-shell">
+    <main className="app-page narrow-page">
       <p className="eyebrow">410 · 房間已到期</p>
       <h1>房間已過期</h1>
       <p>菜單、成員與點餐資料已進入清理流程，無法再開啟。</p>
+      <ButtonLink href="/" variant="text">返回首頁</ButtonLink>
     </main>
   );
 }
@@ -60,11 +62,12 @@ export default async function ResumeRoomPage({
   }
 
   return (
-    <main className="page-shell">
+    <main className="app-page narrow-page">
       <p className="eyebrow">房間辨識進度</p>
       <h1>恢復房間 {room.code}</h1>
       <p>你可以安全離開此頁，稍後再從首頁回來查看。</p>
       <RecognitionResume initialProgress={progress} />
+      <ButtonLink href="/" variant="text">返回首頁</ButtonLink>
     </main>
   );
 }

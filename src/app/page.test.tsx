@@ -20,13 +20,16 @@ describe("HomePage", () => {
 
   afterEach(cleanup);
 
-  it("keeps the primary actions and shows the empty room state", async () => {
+  it("presents the room entry hierarchy and an empty recent-room state", async () => {
     render(await HomePage());
 
     expect(screen.getByRole("heading", { name: "一起點餐，不再漏單" }))
       .toBeVisible();
-    expect(screen.getByRole("link", { name: "拍攝或上傳菜單" }))
+    expect(screen.getByRole("link", { name: "建立點餐房" }))
       .toHaveAttribute("href", "/rooms/new");
+    expect(screen.getByRole("link", { name: "加入朋友的房間" }))
+      .toHaveAttribute("href", "/join");
+    expect(screen.getByRole("region", { name: "最近的點餐房" })).toBeVisible();
     expect(screen.getByText("你還沒有建立可返回的房間。")).toBeVisible();
   });
 
@@ -44,6 +47,8 @@ describe("HomePage", () => {
 
     expect(screen.getByText("房間 ABC234")).toBeVisible();
     expect(screen.getByText("開放點餐")).toBeVisible();
+    expect(screen.getByRole("link", { name: "回到房間 ABC234" }))
+      .toHaveAttribute("href", "/rooms/10000000-0000-4000-8000-000000000001/resume");
   });
 
   it("keeps creation available when the room query fails", async () => {
@@ -54,7 +59,7 @@ describe("HomePage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "目前無法載入你的房間，請稍後再試。",
     );
-    expect(screen.getByRole("link", { name: "拍攝或上傳菜單" }))
+    expect(screen.getByRole("link", { name: "建立點餐房" }))
       .toBeVisible();
     expect(screen.queryByText("query_failed")).toBeNull();
   });

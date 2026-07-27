@@ -1,6 +1,9 @@
+import { ButtonLink } from "@/ui/button";
+
 export default function PrivacyPage() {
   return (
-    <main style={{ margin: "0 auto", maxWidth: 720, padding: "3rem 1.5rem" }}>
+    <main className="app-page narrow-page">
+      <p className="eyebrow">資料與保留期間</p>
       <h1>隱私說明</h1>
       <p>
         房間資料會在鎖定後或最後活動後 24 小時內保留；已鎖定房間從鎖定時間起算，未完成房間則從最後一次活動起算。
@@ -14,6 +17,7 @@ export default function PrivacyPage() {
         但 OpenAI 的濫用監控內容在未啟用 Zero Data Retention 時，最多可能保留 30
         天；這不是此服務預設可替你關閉的行為。
       </p>
+      <ButtonLink href="/" variant="text">返回首頁</ButtonLink>
     </main>
   );
 }

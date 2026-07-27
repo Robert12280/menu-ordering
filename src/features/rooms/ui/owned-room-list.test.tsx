@@ -17,7 +17,7 @@ describe("OwnedRoomList", () => {
   it("renders a labelled semantic list with status and resume link", () => {
     render(<OwnedRoomList rooms={[room]} unavailable={false} />);
 
-    const region = screen.getByRole("region", { name: "我的房間" });
+    const region = screen.getByRole("region", { name: "最近的點餐房" });
     const item = within(region).getByRole("listitem");
     expect(item).toHaveTextContent("ABC234");
     expect(item).toHaveTextContent("辨識中");

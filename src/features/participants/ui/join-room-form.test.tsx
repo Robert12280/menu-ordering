@@ -74,9 +74,9 @@ describe("JoinRoomForm", () => {
     await user.type(screen.getByLabelText("暱稱"), "小美");
     await user.click(screen.getByRole("button", { name: "加入房間" }));
 
-    expect(screen.getByRole("button", { name: "正在加入…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /正在加入/u })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("正在加入房間");
-    await user.click(screen.getByRole("button", { name: "正在加入…" }));
+    await user.click(screen.getByRole("button", { name: /正在加入/u }));
     expect(fetchMock).toHaveBeenCalledOnce();
 
     pending.resolve(
@@ -110,9 +110,32 @@ describe("JoinRoomForm", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/join", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ nickname: " Amy ", roomCode: "2ab3cd" }),
+      body: JSON.stringify({ nickname: " Amy ", roomCode: "2AB3CD" }),
     });
     expect(push).toHaveBeenCalledWith(`/rooms/${ROOM_ID}`);
+  });
+
+  it("normalizes the visible room code and keeps the error beside the field", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: "room_unavailable" } }), {
+        status: 404,
+      }),
+    ));
+    const user = userEvent.setup();
+    render(<JoinRoomForm credential={{ kind: "roomCode" }} />);
+
+    await user.type(screen.getByLabelText("房間代碼"), "ab12cd");
+    expect(screen.getByLabelText("房間代碼")).toHaveValue("AB12CD");
+    await user.type(screen.getByLabelText("暱稱"), "小美");
+    await user.click(screen.getByRole("button", { name: "加入房間" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "找不到可加入的房間，請確認代碼後再試",
+    );
+    expect(screen.getByLabelText("房間代碼")).toHaveAttribute(
+      "aria-describedby",
+      expect.stringContaining("room-code-error"),
+    );
   });
 
   it("submits the invite token once without displaying it", async () => {

@@ -2,6 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { FormEvent, useRef, useState } from "react";
+import { Button } from "@/ui/button";
+import { Field } from "@/ui/field";
+import { InlineNotice } from "@/ui/inline-notice";
 
 type JoinCredential =
   | { kind: "roomCode" }
@@ -12,13 +15,15 @@ interface JoinRoomFormProps {
 }
 
 const errorMessages: Record<string, string> = {
-  invalid_nickname: "暱稱必須為 1 至 20 個字元",
-  invalid_join_request: "請確認房間代碼與暱稱",
+  invalid_nickname: "暱稱必須為 1 至 20 個字元，請調整後再試",
+  invalid_join_request: "請確認房間代碼與暱稱後再試",
   auth_failed: "無法建立匿名身分，請稍後再試",
-  room_unavailable: "找不到可加入的房間",
-  invalid_credential: "邀請資訊無效",
-  nickname_taken: "這個暱稱已有人使用",
-  room_full: "房間人數已滿",
+  room_unavailable: "找不到可加入的房間，請確認代碼後再試",
+  invalid_credential: "邀請資訊無效，請向建立者索取新的邀請連結",
+  nickname_taken: "這個暱稱已有人使用，請換一個暱稱",
+  room_full: "房間人數已滿，請聯絡建立者確認",
+  rate_limited: "嘗試次數過多，請稍後再試",
+  request_identity_failed: "無法建立匿名身分，請稍後再試",
   join_failed: "加入房間失敗，請稍後再試",
 };
 
@@ -81,8 +86,7 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
   return (
     <form className="join-room-form" onSubmit={(event) => void submit(event)}>
       {credential.kind === "roomCode" ? (
-        <label htmlFor="room-code">
-          房間代碼
+        <Field id="room-code" label="房間代碼" error={errorMessage}>
           <input
             id="room-code"
             name="roomCode"
@@ -93,13 +97,14 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
             maxLength={6}
             required
             value={roomCode}
-            onChange={(event) => setRoomCode(event.currentTarget.value)}
+            onChange={(event) =>
+              setRoomCode(event.currentTarget.value.toUpperCase().replace(/\s/g, ""))
+            }
           />
-        </label>
+        </Field>
       ) : null}
 
-      <label htmlFor="nickname">
-        暱稱
+      <Field id="nickname" label="暱稱">
         <input
           id="nickname"
           name="nickname"
@@ -110,14 +115,16 @@ export function JoinRoomForm({ credential }: JoinRoomFormProps) {
           value={nickname}
           onChange={(event) => setNickname(event.currentTarget.value)}
         />
-      </label>
+      </Field>
 
-      <button type="submit" disabled={pending}>
+      <Button type="submit" pending={pending}>
         {pending ? "正在加入…" : "加入房間"}
-      </button>
+      </Button>
       {pending ? <p role="status">正在加入房間…</p> : null}
       {joined ? <p role="status">加入成功，正在前往房間…</p> : null}
-      {errorMessage ? <p role="alert">{errorMessage}</p> : null}
+      {credential.kind === "inviteToken" && errorMessage ? (
+        <InlineNotice tone="danger">{errorMessage}</InlineNotice>
+      ) : null}
     </form>
   );
 }
