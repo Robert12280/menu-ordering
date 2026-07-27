@@ -20,10 +20,12 @@ export default async function ReviewPage({ params }: ReviewPageProps) {
   }
 
   return (
-    <main className="page-shell">
-      <p className="eyebrow">主持人菜單檢查</p>
-      <h1>檢查並發布菜單</h1>
-      <p>先逐項確認辨識結果與價格，所有問題處理完成後即可發布。</p>
+    <main className="page-shell menu-review-page">
+      <header className="menu-review-header">
+        <p className="eyebrow">主持人菜單檢查</p>
+        <h1>檢查並發布菜單</h1>
+        <p>先逐項確認辨識結果與價格，所有問題處理完成後即可發布。</p>
+      </header>
       <MenuReviewEditor
         roomId={roomId}
         initialDraft={review.draft}

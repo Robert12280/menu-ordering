@@ -1,4 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuDraft } from "../domain/menu-draft";
@@ -95,10 +101,9 @@ describe("MenuReviewEditor", () => {
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveAttribute(
-      "aria-controls",
-      "menu-editor-panel",
-    );
+    expect(
+      screen.getByRole("tab", { name: "菜單編輯" }),
+    ).not.toHaveAttribute("aria-controls");
     expect(screen.getByRole("status")).toHaveTextContent("1 個待處理問題");
     expect(screen.getByRole("button", { name: "發布菜單" })).toBeDisabled();
 
@@ -107,9 +112,28 @@ describe("MenuReviewEditor", () => {
 
     await user.keyboard("{ArrowLeft}");
     expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveFocus();
-    expect(screen.getByRole("tabpanel", { name: "菜單編輯" })).toHaveAttribute(
-      "aria-labelledby",
-      "menu-editor-tab",
+    expect(
+      screen.getByRole("tabpanel", { name: "菜單編輯" }),
+    ).toHaveAttribute("data-active", "true");
+  });
+
+  it("switches to menu content before focusing a selected issue", async () => {
+    const user = userEvent.setup();
+    const draft = initialDraft();
+    draft.categories[0]!.items[0]!.name = "";
+    renderEditor(draft);
+
+    await user.click(screen.getByRole("tab", { name: "原始圖片" }));
+    await user.click(
+      screen.getByRole("button", { name: "品項名稱不可空白" }),
+    );
+
+    expect(screen.getByRole("tab", { name: "菜單編輯" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("品項 1 名稱")).toHaveFocus(),
     );
   });
 

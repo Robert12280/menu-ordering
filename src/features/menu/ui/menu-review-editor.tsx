@@ -9,7 +9,21 @@ import {
   type MenuDraftItem,
   type MenuDraftOption,
   type MenuDraftOptionGroup,
+  type MenuIssue,
 } from "../domain/menu-draft";
+import { Button } from "@/ui/button";
+import { Tabs } from "@/ui/tabs";
+import { MenuCategoryEditor } from "./review/menu-category-editor";
+import {
+  menuIssueFieldId,
+  MenuIssuesProvider,
+  MenuIssueSummary,
+} from "./review/menu-issue-summary";
+import { MenuItemEditor } from "./review/menu-item-editor";
+import {
+  MenuPublishPanel,
+  type MenuPublishPhase,
+} from "./review/menu-publish-panel";
 
 interface MenuReviewEditorProps {
   roomId: string;
@@ -41,13 +55,13 @@ interface PublishedInvite {
 }
 
 const RAW_INVITE_TOKEN_PATTERN = /^[0-9a-f]{32}$/;
+const REVIEW_TABS = [
+  { value: "content", label: "菜單編輯" },
+  { value: "source", label: "原始圖片" },
+] as const;
 
 function roomInviteStorageKey(roomId: string): string {
   return `room:${roomId}:invite-token`;
-}
-
-function issueElementId(path: string): string {
-  return `menu-issue-${path.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
 function moveAt<T>(values: T[], index: number, offset: -1 | 1): T[] {
@@ -100,7 +114,8 @@ export function MenuReviewEditor({
   onPublished = (path) => window.location.assign(path),
 }: MenuReviewEditorProps) {
   const [draft, setDraft] = useState(initialDraft);
-  const [activeTab, setActiveTab] = useState<"menu" | "images">("menu");
+  const [selectedTab, setSelectedTab] =
+    useState<(typeof REVIEW_TABS)[number]["value"]>("content");
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [errorMessage, setErrorMessage] = useState<string>();
   const [isPublished, setIsPublished] = useState(initiallyPublished);
@@ -112,10 +127,6 @@ export function MenuReviewEditor({
     string | null
   >(initiallyPublished ? null : roomId);
   const issues = useMemo(() => validateMenuDraft(draft), [draft]);
-  const issuesByPath = useMemo(
-    () => new Map(issues.map((issue) => [issue.path, issue])),
-    [issues],
-  );
   const activePublishedInvite =
     publishedInvite?.roomId === roomId ? publishedInvite : undefined;
   const tokenRecoveryComplete =
@@ -155,7 +166,12 @@ export function MenuReviewEditor({
         },
         () => {
           if (cancelled) return;
-          setPublishedInvite({ roomId, inviteToken, inviteUrl, qrFailed: true });
+          setPublishedInvite({
+            roomId,
+            inviteToken,
+            inviteUrl,
+            qrFailed: true,
+          });
           setErrorMessage("已發布，但 QR Code 產生失敗");
         },
       );
@@ -165,15 +181,6 @@ export function MenuReviewEditor({
       cancelled = true;
     };
   }, [initiallyPublished, roomId]);
-
-  function issueAttributes(path: string) {
-    return issuesByPath.has(path)
-      ? {
-          "aria-invalid": true as const,
-          "aria-describedby": issueElementId(path),
-        }
-      : {};
-  }
 
   function updateCategories(
     updater: (categories: MenuDraftCategory[]) => MenuDraftCategory[],
@@ -210,20 +217,6 @@ export function MenuReviewEditor({
     }));
   }
 
-  function updateGroup(
-    categoryIndex: number,
-    itemIndex: number,
-    groupIndex: number,
-    updater: (group: MenuDraftOptionGroup) => MenuDraftOptionGroup,
-  ) {
-    updateItem(categoryIndex, itemIndex, (item) => ({
-      ...item,
-      optionGroups: item.optionGroups.map((group, index) =>
-        index === groupIndex ? updater(group) : group,
-      ),
-    }));
-  }
-
   async function saveDraft(): Promise<MenuDraft | null> {
     if (validateMenuDraft(draft).length > 0) {
       setErrorMessage("請先處理所有驗證問題");
@@ -256,7 +249,9 @@ export function MenuReviewEditor({
   }
 
   async function correctPublishedMenu(confirmAffectedLineIds: string[] = []) {
-    if (validateMenuDraft(draft).length > 0 || saveState === "correcting") return;
+    if (validateMenuDraft(draft).length > 0 || saveState === "correcting") {
+      return;
+    }
     setSaveState("correcting");
     setErrorMessage(undefined);
     try {
@@ -285,7 +280,9 @@ export function MenuReviewEditor({
         setSaveState("saved");
         return;
       }
-      if (!response.ok || !body?.draft) throw new Error("correction_failed");
+      if (!response.ok || !body?.draft) {
+        throw new Error("correction_failed");
+      }
       setDraft(body.draft);
       setPendingCorrection(undefined);
       setSaveState("saved");
@@ -296,7 +293,13 @@ export function MenuReviewEditor({
   }
 
   async function publish() {
-    if (issues.length > 0 || saveState === "publishing" || isPublished) return;
+    if (
+      issues.length > 0 ||
+      saveState === "publishing" ||
+      isPublished
+    ) {
+      return;
+    }
     const saved = await saveDraft();
     if (!saved) return;
 
@@ -348,7 +351,12 @@ export function MenuReviewEditor({
         setErrorMessage("已發布，但無法在此瀏覽器保存邀請憑證");
       }
     } catch {
-      setPublishedInvite({ roomId, inviteToken, inviteUrl, qrFailed: true });
+      setPublishedInvite({
+        roomId,
+        inviteToken,
+        inviteUrl,
+        qrFailed: true,
+      });
       setErrorMessage("已發布，但 QR Code 產生失敗");
     }
   }
@@ -373,7 +381,9 @@ export function MenuReviewEditor({
   async function copyInviteLink() {
     if (!activePublishedInvite) return;
     try {
-      if (!navigator.clipboard) throw new Error("clipboard_unavailable");
+      if (!navigator.clipboard) {
+        throw new Error("clipboard_unavailable");
+      }
       await navigator.clipboard.writeText(activePublishedInvite.inviteUrl);
       setErrorMessage(undefined);
     } catch {
@@ -401,19 +411,11 @@ export function MenuReviewEditor({
     }
   }
 
-  function selectTab(tab: "menu" | "images", focus = false) {
-    setActiveTab(tab);
-    if (focus) {
-      document
-        .getElementById(tab === "menu" ? "menu-editor-tab" : "menu-images-tab")
-        ?.focus();
-    }
-  }
-
-  function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    selectTab(activeTab === "menu" ? "images" : "menu", true);
+  function focusIssue(issue: MenuIssue) {
+    setSelectedTab("content");
+    requestAnimationFrame(() => {
+      document.getElementById(menuIssueFieldId(issue.path))?.focus();
+    });
   }
 
   const busy =
@@ -421,682 +423,354 @@ export function MenuReviewEditor({
     saveState === "publishing" ||
     saveState === "correcting" ||
     saveState === "rotating";
+  const invitePreparationPending = Boolean(
+    activePublishedInvite &&
+      !activePublishedInvite.qrDataUrl &&
+      !activePublishedInvite.qrFailed,
+  );
+  const publishPhase: MenuPublishPhase = isPublished
+    ? "published"
+    : saveState === "saving"
+      ? "saving"
+      : saveState === "publishing"
+        ? "publishing"
+        : issues.length === 0
+          ? "ready"
+          : "editing";
+  const saveStatus = isPublished
+    ? `${issues.length} 個待處理問題 · 已發布`
+    : `${issues.length} 個待處理問題 · ${
+        saveState === "saving"
+          ? "儲存中"
+          : saveState === "saved"
+            ? "已儲存"
+            : saveState === "publishing"
+              ? "發布中"
+              : "尚未儲存"
+      }`;
 
   return (
-    <section className="menu-review-editor">
-      <div role="tablist" aria-label="菜單檢視">
-        <button
-          id="menu-editor-tab"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "menu"}
-          aria-controls="menu-editor-panel"
-          tabIndex={activeTab === "menu" ? 0 : -1}
-          onClick={() => selectTab("menu")}
-          onKeyDown={handleTabKeyDown}
-        >
-          菜單編輯
-        </button>
-        <button
-          id="menu-images-tab"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "images"}
-          aria-controls="menu-images-panel"
-          tabIndex={activeTab === "images" ? 0 : -1}
-          onClick={() => selectTab("images")}
-          onKeyDown={handleTabKeyDown}
-        >
-          原始圖片
-        </button>
-      </div>
+    <MenuIssuesProvider issues={issues}>
+      <section className="menu-review-editor">
+        <Tabs
+          label="菜單檢視"
+          value={selectedTab}
+          items={REVIEW_TABS}
+          onValueChange={setSelectedTab}
+        />
 
-      {activeTab === "images" ? (
-        <div
-          id="menu-images-panel"
-          role="tabpanel"
-          aria-labelledby="menu-images-tab"
-        >
-          {imageUrls.map((url, index) => (
-            // These are short-lived, host-scoped signed image URLs.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={url} src={url} alt={`菜單原始圖片 ${index + 1}`} />
-          ))}
-        </div>
-      ) : (
-        <div
-          id="menu-editor-panel"
-          role="tabpanel"
-          aria-labelledby="menu-editor-tab"
-        >
-          <fieldset disabled={busy} className="menu-editor-fields">
-            <legend className="visually-hidden">菜單欄位</legend>
-          {draft.warnings.length > 0 ? (
-            <fieldset>
-              <legend>辨識警告</legend>
-              {draft.warnings.map((warning) => (
-                <label key={`${warning.jobId}:${warning.index}`}>
-                  <input
-                    type="checkbox"
-                    checked={warning.resolved}
-                    onChange={(event) => {
-                      const resolved = event.currentTarget.checked;
-                      setDraft((current) => ({
-                        ...current,
-                        warnings: current.warnings.map((candidate) =>
-                          candidate.jobId === warning.jobId &&
-                          candidate.index === warning.index
-                            ? { ...candidate, resolved }
-                            : candidate,
-                        ),
-                      }));
-                      setSaveState("idle");
-                      setErrorMessage(undefined);
-                    }}
-                  />
-                  {`已處理：${warning.message}`}
-                </label>
-              ))}
-            </fieldset>
-          ) : null}
-
-          <ol className="menu-editor-categories">
-            {draft.categories.map((category, categoryIndex) => (
-              <li key={category.id} data-testid="menu-category">
-                <label>
-                  {`分類 ${categoryIndex + 1} 名稱`}
-                  <input
-                    value={category.name}
-                    {...issueAttributes(`categories[${categoryIndex}].name`)}
-                    onChange={(event) => {
-                      const name = event.currentTarget.value;
-                      updateCategory(categoryIndex, (current) => ({
-                        ...current,
-                        name,
-                      }));
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  aria-label={`將分類 ${category.name || categoryIndex + 1}往上移`}
-                  disabled={categoryIndex === 0 || busy}
-                  onClick={() =>
-                    updateCategories((categories) =>
-                      moveAt(categories, categoryIndex, -1),
-                    )
-                  }
-                >
-                  往上
-                </button>
-                <button
-                  type="button"
-                  aria-label={`將分類 ${category.name || categoryIndex + 1}往下移`}
-                  disabled={categoryIndex === draft.categories.length - 1 || busy}
-                  onClick={() =>
-                    updateCategories((categories) =>
-                      moveAt(categories, categoryIndex, 1),
-                    )
-                  }
-                >
-                  往下
-                </button>
-                <button
-                  type="button"
-                  aria-label={`刪除分類 ${category.name || categoryIndex + 1}`}
-                  disabled={busy}
-                  onClick={() =>
-                    updateCategories((categories) =>
-                      categories.filter((_, index) => index !== categoryIndex),
-                    )
-                  }
-                >
-                  刪除分類
-                </button>
-
-                <ol>
-                  {category.items.map((item, itemIndex) => (
-                    <li key={item.id}>
-                      <label>
-                        {`品項 ${itemIndex + 1} 名稱`}
-                        <input
-                          value={item.name}
-                          {...issueAttributes(
-                            `categories[${categoryIndex}].items[${itemIndex}].name`,
-                          )}
-                          onChange={(event) => {
-                            const name = event.currentTarget.value;
-                            updateItem(categoryIndex, itemIndex, (current) => ({
-                              ...current,
-                              name,
-                            }));
-                          }}
-                        />
-                      </label>
-                      <label>
-                        {`品項 ${itemIndex + 1} 說明`}
-                        <textarea
-                          value={item.description ?? ""}
-                          onChange={(event) => {
-                            const description = event.currentTarget.value;
-                            updateItem(categoryIndex, itemIndex, (current) => ({
-                              ...current,
-                              description: description === "" ? null : description,
-                            }));
-                          }}
-                        />
-                      </label>
-                      <label>
-                        {`品項 ${itemIndex + 1} 價格（TWD 整數）`}
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={item.basePriceTwd ?? ""}
-                          {...issueAttributes(
-                            `categories[${categoryIndex}].items[${itemIndex}].basePriceTwd`,
-                          )}
-                          onChange={(event) => {
-                            const basePriceTwd =
-                              event.currentTarget.value === ""
-                                ? null
-                                : Number(event.currentTarget.value);
-                            updateItem(categoryIndex, itemIndex, (current) => ({
-                              ...current,
-                              basePriceTwd,
-                            }));
-                          }}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        aria-label={`將品項 ${item.name || itemIndex + 1}往上移`}
-                        disabled={itemIndex === 0 || busy}
-                        onClick={() =>
-                          updateCategory(categoryIndex, (current) => ({
-                            ...current,
-                            items: moveAt(current.items, itemIndex, -1),
-                          }))
-                        }
-                      >
-                        往上
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`將品項 ${item.name || itemIndex + 1}往下移`}
-                        disabled={itemIndex === category.items.length - 1 || busy}
-                        onClick={() =>
-                          updateCategory(categoryIndex, (current) => ({
-                            ...current,
-                            items: moveAt(current.items, itemIndex, 1),
-                          }))
-                        }
-                      >
-                        往下
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`刪除品項 ${itemIndex + 1}`}
-                        disabled={busy}
-                        onClick={() =>
-                          updateCategory(categoryIndex, (current) => ({
-                            ...current,
-                            items: current.items.filter(
-                              (_, index) => index !== itemIndex,
-                            ),
-                          }))
-                        }
-                      >
-                        刪除品項
-                      </button>
-
-                      <ol>
-                        {item.optionGroups.map((group, groupIndex) => (
-                          <li key={group.id}>
-                            <label>
-                              {`選項群組 ${groupIndex + 1} 名稱`}
-                              <input
-                                value={group.name}
-                                {...issueAttributes(
-                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].name`,
-                                )}
-                                onChange={(event) => {
-                                  const name = event.currentTarget.value;
-                                  updateGroup(
-                                    categoryIndex,
-                                    itemIndex,
-                                    groupIndex,
-                                    (current) => ({
-                                      ...current,
-                                      name,
-                                    }),
-                                  );
-                                }}
-                              />
-                            </label>
-                            <label>
-                              {`選項群組 ${groupIndex + 1} 最少選擇`}
-                              <input
-                                type="number"
-                                min="0"
-                                step="1"
-                                value={group.minSelect}
-                                {...issueAttributes(
-                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}]`,
-                                )}
-                                onChange={(event) => {
-                                  const minSelect = Number(event.currentTarget.value);
-                                  updateGroup(
-                                    categoryIndex,
-                                    itemIndex,
-                                    groupIndex,
-                                    (current) => ({
-                                      ...current,
-                                      minSelect,
-                                    }),
-                                  );
-                                }}
-                              />
-                            </label>
-                            <label>
-                              {`選項群組 ${groupIndex + 1} 最多選擇`}
-                              <input
-                                type="number"
-                                min="1"
-                                step="1"
-                                value={group.maxSelect}
-                                {...issueAttributes(
-                                  `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}]`,
-                                )}
-                                onChange={(event) => {
-                                  const maxSelect = Number(event.currentTarget.value);
-                                  updateGroup(
-                                    categoryIndex,
-                                    itemIndex,
-                                    groupIndex,
-                                    (current) => ({
-                                      ...current,
-                                      maxSelect,
-                                    }),
-                                  );
-                                }}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              aria-label={`將選項群組 ${group.name || groupIndex + 1}往上移`}
-                              disabled={groupIndex === 0 || busy}
-                              onClick={() =>
-                                updateItem(categoryIndex, itemIndex, (current) => ({
-                                  ...current,
-                                  optionGroups: moveAt(
-                                    current.optionGroups,
-                                    groupIndex,
-                                    -1,
-                                  ),
-                                }))
-                              }
-                            >
-                              往上
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`將選項群組 ${group.name || groupIndex + 1}往下移`}
-                              disabled={
-                                groupIndex === item.optionGroups.length - 1 || busy
-                              }
-                              onClick={() =>
-                                updateItem(categoryIndex, itemIndex, (current) => ({
-                                  ...current,
-                                  optionGroups: moveAt(
-                                    current.optionGroups,
-                                    groupIndex,
-                                    1,
-                                  ),
-                                }))
-                              }
-                            >
-                              往下
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`刪除選項群組 ${groupIndex + 1}`}
-                              disabled={busy}
-                              onClick={() =>
-                                updateItem(categoryIndex, itemIndex, (current) => ({
-                                  ...current,
-                                  optionGroups: current.optionGroups.filter(
-                                    (_, index) => index !== groupIndex,
-                                  ),
-                                }))
-                              }
-                            >
-                              刪除選項群組
-                            </button>
-
-                            <ol>
-                              {group.options.map((option, optionIndex) => (
-                                <li key={option.id}>
-                                  <label>
-                                    {`選項 ${optionIndex + 1} 名稱`}
-                                    <input
-                                      value={option.name}
-                                      {...issueAttributes(
-                                        `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].options[${optionIndex}].name`,
-                                      )}
-                                      onChange={(event) => {
-                                        const name = event.currentTarget.value;
-                                        updateGroup(
-                                          categoryIndex,
-                                          itemIndex,
-                                          groupIndex,
-                                          (current) => ({
-                                            ...current,
-                                            options: current.options.map(
-                                              (candidate, index) =>
-                                                index === optionIndex
-                                                  ? {
-                                                      ...candidate,
-                                                      name,
-                                                    }
-                                                  : candidate,
-                                            ),
-                                          }),
-                                        );
-                                      }}
-                                    />
-                                  </label>
-                                  <label>
-                                    {`選項 ${optionIndex + 1} 加價（TWD 整數）`}
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="1"
-                                      value={option.priceDeltaTwd ?? ""}
-                                      {...issueAttributes(
-                                        `categories[${categoryIndex}].items[${itemIndex}].optionGroups[${groupIndex}].options[${optionIndex}].priceDeltaTwd`,
-                                      )}
-                                      onChange={(event) => {
-                                        const priceDeltaTwd =
-                                          event.currentTarget.value === ""
-                                            ? null
-                                            : Number(event.currentTarget.value);
-                                        updateGroup(
-                                          categoryIndex,
-                                          itemIndex,
-                                          groupIndex,
-                                          (current) => ({
-                                            ...current,
-                                            options: current.options.map(
-                                              (candidate, index) =>
-                                                index === optionIndex
-                                                  ? {
-                                                      ...candidate,
-                                                      priceDeltaTwd,
-                                                    }
-                                                  : candidate,
-                                            ),
-                                          }),
-                                        );
-                                      }}
-                                    />
-                                  </label>
-                                  <button
-                                    type="button"
-                                    aria-label={`將選項 ${option.name || optionIndex + 1}往上移`}
-                                    disabled={optionIndex === 0 || busy}
-                                    onClick={() =>
-                                      updateGroup(
-                                        categoryIndex,
-                                        itemIndex,
-                                        groupIndex,
-                                        (current) => ({
-                                          ...current,
-                                          options: moveAt(
-                                            current.options,
-                                            optionIndex,
-                                            -1,
-                                          ),
-                                        }),
-                                      )
-                                    }
-                                  >
-                                    往上
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`將選項 ${option.name || optionIndex + 1}往下移`}
-                                    disabled={
-                                      optionIndex === group.options.length - 1 || busy
-                                    }
-                                    onClick={() =>
-                                      updateGroup(
-                                        categoryIndex,
-                                        itemIndex,
-                                        groupIndex,
-                                        (current) => ({
-                                          ...current,
-                                          options: moveAt(
-                                            current.options,
-                                            optionIndex,
-                                            1,
-                                          ),
-                                        }),
-                                      )
-                                    }
-                                  >
-                                    往下
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`刪除選項 ${optionIndex + 1}`}
-                                    disabled={busy}
-                                    onClick={() =>
-                                      updateGroup(
-                                        categoryIndex,
-                                        itemIndex,
-                                        groupIndex,
-                                        (current) => ({
-                                          ...current,
-                                          options: current.options.filter(
-                                            (_, index) => index !== optionIndex,
-                                          ),
-                                        }),
-                                      )
-                                    }
-                                  >
-                                    刪除選項
-                                  </button>
-                                </li>
-                              ))}
-                            </ol>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              aria-label={`在${group.name || `選項群組 ${groupIndex + 1}`}新增選項`}
-                              onClick={() =>
-                                updateGroup(
-                                  categoryIndex,
-                                  itemIndex,
-                                  groupIndex,
-                                  (current) => ({
-                                    ...current,
-                                    options: [...current.options, newOption()],
-                                  }),
-                                )
-                              }
-                            >
-                              新增選項
-                            </button>
-                          </li>
-                        ))}
-                      </ol>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        aria-label={`在${item.name || `品項 ${itemIndex + 1}`}新增選項群組`}
-                        onClick={() =>
-                          updateItem(categoryIndex, itemIndex, (current) => ({
-                            ...current,
-                            optionGroups: [...current.optionGroups, newGroup()],
-                          }))
-                        }
-                      >
-                        新增選項群組
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label={`在${category.name || `分類 ${categoryIndex + 1}`}新增品項`}
-                  onClick={() =>
-                    updateCategory(categoryIndex, (current) => ({
-                      ...current,
-                      items: [...current.items, newItem()],
-                    }))
-                  }
-                >
-                  新增品項
-                </button>
-              </li>
-            ))}
-          </ol>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              updateCategories((categories) => [
-                ...categories,
-                { id: crypto.randomUUID(), name: "", items: [] },
-              ])
-            }
+        <div className="menu-review-workspace">
+          <section
+            className="menu-review-source menu-review-panel"
+            data-active={selectedTab === "source"}
+            role="tabpanel"
+            aria-label="原始圖片"
           >
-            新增分類
-          </button>
-          </fieldset>
-        </div>
-      )}
-
-      <div className="menu-review-sticky-actions">
-        <div role="status" aria-live="polite">
-          {isPublished
-            ? `${issues.length} 個待處理問題 · 已發布`
-            : `${issues.length} 個待處理問題 · ${
-                saveState === "saving"
-                  ? "儲存中"
-                  : saveState === "saved"
-                    ? "已儲存"
-                    : saveState === "publishing"
-                      ? "發布中"
-                      : "尚未儲存"
-              }`}
-        </div>
-        {issues.length > 0 ? (
-          <ul aria-label="驗證問題">
-            {issues.map((issue, index) => (
-              <li
-                id={issueElementId(issue.path)}
-                key={`${issue.path}:${issue.code}:${index}`}
-              >
-                {issue.message}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {errorMessage ? <p role="alert">{errorMessage}</p> : null}
-        {pendingCorrection ? (
-          <section role="alertdialog" aria-label="確認取消受影響點餐">
-            <p>此修正會取消 {pendingCorrection.length} 筆既有點餐。</p>
-            <ul>
-              {pendingCorrection.map((line) => (
-                <li key={line.lineId}>{line.itemName}</li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void correctPublishedMenu(
-                  pendingCorrection.map((line) => line.lineId),
-                )
-              }
-            >
-              確認取消 {pendingCorrection.length} 筆點餐並套用
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setPendingCorrection(undefined)}
-            >
-              返回編輯
-            </button>
-          </section>
-        ) : null}
-        <button
-          type="button"
-          disabled={busy || (isPublished && issues.length > 0)}
-          onClick={() =>
-            void (isPublished ? correctPublishedMenu() : saveDraft())
-          }
-        >
-          {isPublished ? "套用菜單修正" : "儲存草稿"}
-        </button>
-        <button
-          type="button"
-          disabled={issues.length > 0 || busy || isPublished}
-          onClick={() => void publish()}
-        >
-          發布菜單
-        </button>
-      </div>
-
-      {isPublished ? (
-        <section aria-label="發布結果">
-          {activePublishedInvite ? (
-            <>
-              <label>
-                邀請連結
-                <input readOnly value={activePublishedInvite.inviteUrl} />
-              </label>
-              <button
-                type="button"
-                onClick={() => void copyInviteLink()}
-              >
-                複製邀請連結
-              </button>
-              {activePublishedInvite.qrDataUrl ? (
-                // The QR encodes only the participant invite URL, never host credentials.
+            <h2>原始圖片</h2>
+            <div className="menu-review-images">
+              {imageUrls.map((url, index) => (
+                // These are short-lived, host-scoped signed image URLs.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={activePublishedInvite.qrDataUrl}
-                  alt="房間邀請 QR Code"
+                  key={url}
+                  src={url}
+                  alt={`菜單原始圖片 ${index + 1}`}
+                />
+              ))}
+            </div>
+          </section>
+
+          <div className="menu-review-editor-column">
+            <section
+              className="menu-review-content menu-review-panel"
+              data-active={selectedTab === "content"}
+              role="tabpanel"
+              aria-label="菜單編輯"
+            >
+              <fieldset disabled={busy} className="menu-editor-fields">
+              <legend className="visually-hidden">菜單欄位</legend>
+
+              {draft.warnings.length > 0 ? (
+                <fieldset className="menu-recognition-warnings">
+                  <legend>辨識警告</legend>
+                  {draft.warnings.map((warning) => {
+                    const warningPath = `warnings[${warning.jobId}:${warning.index}]`;
+                    return (
+                      <label
+                        key={`${warning.jobId}:${warning.index}`}
+                        htmlFor={menuIssueFieldId(warningPath)}
+                      >
+                        <input
+                          id={menuIssueFieldId(warningPath)}
+                          type="checkbox"
+                          checked={warning.resolved}
+                          onChange={(event) => {
+                            const resolved = event.currentTarget.checked;
+                            setDraft((current) => ({
+                              ...current,
+                              warnings: current.warnings.map((candidate) =>
+                                candidate.jobId === warning.jobId &&
+                                candidate.index === warning.index
+                                  ? { ...candidate, resolved }
+                                  : candidate,
+                              ),
+                            }));
+                            setSaveState("idle");
+                            setErrorMessage(undefined);
+                          }}
+                        />
+                        {`已處理：${warning.message}`}
+                      </label>
+                    );
+                  })}
+                </fieldset>
+              ) : null}
+
+              <ol className="menu-editor-categories">
+                {draft.categories.map((category, categoryIndex) => (
+                  <li
+                    key={category.id}
+                    data-testid="menu-category"
+                    className="menu-editor-category"
+                  >
+                    <MenuCategoryEditor
+                      category={category}
+                      categoryIndex={categoryIndex}
+                      disabled={busy}
+                      onChange={(index, nextCategory) =>
+                        updateCategory(index, () => nextCategory)
+                      }
+                      onMove={(index, offset) =>
+                        updateCategories((categories) =>
+                          moveAt(categories, index, offset),
+                        )
+                      }
+                      onRemove={(index) =>
+                        updateCategories((categories) =>
+                          categories.filter(
+                            (_, categoryPosition) =>
+                              categoryPosition !== index,
+                          ),
+                        )
+                      }
+                    />
+
+                    <ol className="menu-editor-items">
+                      {category.items.map((item, itemIndex) => (
+                        <li key={item.id}>
+                          <MenuItemEditor
+                            item={item}
+                            categoryIndex={categoryIndex}
+                            itemIndex={itemIndex}
+                            disabled={busy}
+                            onChange={(nextCategoryIndex, nextItemIndex, nextItem) =>
+                              updateItem(
+                                nextCategoryIndex,
+                                nextItemIndex,
+                                () => nextItem,
+                              )
+                            }
+                            onMove={(
+                              nextCategoryIndex,
+                              nextItemIndex,
+                              offset,
+                            ) =>
+                              updateCategory(
+                                nextCategoryIndex,
+                                (current) => ({
+                                  ...current,
+                                  items: moveAt(
+                                    current.items,
+                                    nextItemIndex,
+                                    offset,
+                                  ),
+                                }),
+                              )
+                            }
+                            onRemove={(
+                              nextCategoryIndex,
+                              nextItemIndex,
+                            ) =>
+                              updateCategory(
+                                nextCategoryIndex,
+                                (current) => ({
+                                  ...current,
+                                  items: current.items.filter(
+                                    (_, index) =>
+                                      index !== nextItemIndex,
+                                  ),
+                                }),
+                              )
+                            }
+                            onAddGroup={(
+                              nextCategoryIndex,
+                              nextItemIndex,
+                            ) =>
+                              updateItem(
+                                nextCategoryIndex,
+                                nextItemIndex,
+                                (current) => ({
+                                  ...current,
+                                  optionGroups: [
+                                    ...current.optionGroups,
+                                    newGroup(),
+                                  ],
+                                }),
+                              )
+                            }
+                            onAddOption={(
+                              nextCategoryIndex,
+                              nextItemIndex,
+                              groupIndex,
+                            ) =>
+                              updateItem(
+                                nextCategoryIndex,
+                                nextItemIndex,
+                                (current) => ({
+                                  ...current,
+                                  optionGroups:
+                                    current.optionGroups.map(
+                                      (group, index) =>
+                                        index === groupIndex
+                                          ? {
+                                              ...group,
+                                              options: [
+                                                ...group.options,
+                                                newOption(),
+                                              ],
+                                            }
+                                          : group,
+                                    ),
+                                }),
+                              )
+                            }
+                          />
+                        </li>
+                      ))}
+                    </ol>
+
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      aria-label={`在${category.name || `分類 ${categoryIndex + 1}`}新增品項`}
+                      onClick={() =>
+                        updateCategory(categoryIndex, (current) => ({
+                          ...current,
+                          items: [...current.items, newItem()],
+                        }))
+                      }
+                    >
+                      新增品項
+                    </Button>
+                  </li>
+                ))}
+              </ol>
+
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  updateCategories((categories) => [
+                    ...categories,
+                    {
+                      id: crypto.randomUUID(),
+                      name: "",
+                      items: [],
+                    },
+                  ])
+                }
+              >
+                新增分類
+              </Button>
+            </fieldset>
+            </section>
+
+            <div className="menu-review-action-rail">
+              <div role="status" aria-live="polite">
+                {saveStatus}
+              </div>
+
+              {issues.length > 0 ? (
+                <MenuIssueSummary
+                  issues={issues}
+                  onSelectIssue={focusIssue}
                 />
               ) : null}
-              {activePublishedInvite.qrFailed ? (
-                <button type="button" onClick={() => void retryQrCode()}>
-                  重試 QR Code
-                </button>
+
+              {pendingCorrection ? (
+                <section
+                  role="alertdialog"
+                  aria-label="確認取消受影響點餐"
+                  className="menu-correction-dialog"
+                >
+                  <p>
+                    此修正會取消 {pendingCorrection.length} 筆既有點餐。
+                  </p>
+                  <ul>
+                    {pendingCorrection.map((line) => (
+                      <li key={line.lineId}>{line.itemName}</li>
+                    ))}
+                  </ul>
+                  <Button
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() =>
+                      void correctPublishedMenu(
+                        pendingCorrection.map((line) => line.lineId),
+                      )
+                    }
+                  >
+                    確認取消 {pendingCorrection.length} 筆點餐並套用
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setPendingCorrection(undefined)}
+                  >
+                    返回編輯
+                  </Button>
+                </section>
               ) : null}
-              <button
-                type="button"
-                onClick={() => onPublished(`/rooms/${roomId}`)}
-              >
-                前往房間
-              </button>
-            </>
-          ) : tokenRecoveryComplete ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void rotateInvite()}
-            >
-              重新產生邀請連結
-            </button>
-          ) : null}
-        </section>
-      ) : null}
-    </section>
+
+              <MenuPublishPanel
+                phase={publishPhase}
+                inviteUrl={activePublishedInvite?.inviteUrl}
+                qrCodeDataUrl={activePublishedInvite?.qrDataUrl}
+                pending={
+                  busy ||
+                  invitePreparationPending ||
+                  (isPublished && !tokenRecoveryComplete)
+                }
+                error={errorMessage}
+                onSave={() =>
+                  void (isPublished
+                    ? correctPublishedMenu()
+                    : saveDraft())
+                }
+                onPublish={() => void publish()}
+                onCopyInvite={() => void copyInviteLink()}
+                onRetryQrCode={() => void retryQrCode()}
+                onRotateInvite={() => void rotateInvite()}
+              />
+
+              {isPublished && activePublishedInvite ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => onPublished(`/rooms/${roomId}`)}
+                >
+                  前往房間
+                </Button>
+              ) : null}
+
+              {isPublished &&
+              !activePublishedInvite &&
+              !tokenRecoveryComplete ? (
+                <p aria-live="polite">正在復原邀請連結…</p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </section>
+    </MenuIssuesProvider>
   );
 }

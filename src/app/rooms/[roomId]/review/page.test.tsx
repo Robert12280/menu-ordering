@@ -38,6 +38,7 @@ describe("ReviewPage", () => {
       await ReviewPage({ params: Promise.resolve({ roomId: ROOM_ID }) }),
     );
 
+    expect(screen.getByRole("main")).toHaveClass("menu-review-page");
     expect(screen.getByRole("heading", { name: "檢查並發布菜單" })).toBeVisible();
     expect(screen.getByRole("button", { name: "新增分類" })).toBeVisible();
   });
