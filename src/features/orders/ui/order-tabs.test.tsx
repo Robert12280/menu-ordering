@@ -574,9 +574,11 @@ describe("OrderTabs", () => {
       />,
     );
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "目前離線，2 筆變更會在恢復連線後同步",
-    );
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "目前離線，2 筆變更會在恢復連線後同步",
+      );
+    });
   });
 
   it("syncs the queued count from remaining persisted entries after a partial replay failure", async () => {
